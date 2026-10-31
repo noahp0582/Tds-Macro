@@ -9,7 +9,8 @@ Licenses in this repository
    Not CC0. Shared by their uploaders only so the macro's developer can fix problems.
 
 3. Everything else (scanner/, .github/, moderation/, README, TERMS)
-   Copyright (c) 2026 noahp0582. All rights reserved.
+   MIT License, Copyright (c) 2026 noahp0582, the same as the TDS Macro repository:
+   https://opensource.org/license/mit
 
 Uploading, rating, commenting, reporting or sharing debug logs here means agreeing to TERMS.md.
 

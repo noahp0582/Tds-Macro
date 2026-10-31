@@ -6,7 +6,7 @@ Its features and flow follow [Ultimate Macro New Era](https://github.com/Ultimat
 
 It uses mouse clicks, key presses and screenshots only. Automating Roblox breaks Roblox's rules and can get your account banned. Use it at your own risk. Not affiliated with Roblox Corporation or Paradoxum Games.
 
-Personal use only: see [LICENSE](LICENSE). Uploading, rating, commenting or sharing logs in the community follows the [community terms](community_repo/TERMS.md), which the app shows once before your first post.
+MIT license: see [LICENSE](LICENSE). Uploading, rating, commenting or sharing logs in the community follows the [community terms](community_repo/TERMS.md), which the app shows once before your first post.
 
 ## Download the exe (easiest)
 1. Open the repo's **Releases** page on GitHub and download `TDS-Macro-windows.zip` from the newest build.
