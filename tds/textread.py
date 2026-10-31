@@ -40,25 +40,26 @@ def available():
     return backend() is not None
 
 
-def _windows_words(image):
-    import asyncio
+last_error = None  # the newest text-reader failure, shown by the exe self-test and the log
 
+
+def _windows_words(image):
+    """Windows' built-in reader. Raises when it cannot read at all."""
     import winocr
 
-    for lang in ("en-US", "en"):
+    error = None
+    for lang in ("en-US", "en"):  # the language tag Windows has installed varies
         try:
-            result = asyncio.run(winocr.recognize_pil(image, lang))
+            # recognize_pil returns a WinRT operation, not a coroutine; the _sync helper awaits it properly.
+            result = winocr.recognize_pil_sync(image, lang)
             break
-        except Exception:  # language pack missing under this tag: try the next one
-            result = None
-    if result is None:
-        return []
-    words = []
-    for line in result.lines:
-        for word in line.words:
-            rect = word.bounding_rect
-            words.append((word.text, (rect.x, rect.y, rect.width, rect.height)))
-    return words
+        except Exception as err:
+            error = err
+    else:
+        raise RuntimeError(f"Windows text reader failed: {error!r}")
+    return [(word["text"], (word["bounding_rect"]["x"], word["bounding_rect"]["y"],
+                            word["bounding_rect"]["width"], word["bounding_rect"]["height"]))
+            for line in result.get("lines", []) for word in line.get("words", [])]
 
 
 def _tesseract_words(image):
@@ -75,8 +76,17 @@ def image_words(image):
     factor = 2 if image.height < 300 else 1  # small HUD text reads better scaled up
     if factor > 1:
         image = image.resize((image.width * factor, image.height * factor))
+    global last_error
     reader = _windows_words if backend() == "windows" else _tesseract_words
-    return [(text, tuple(v / factor for v in box)) for text, box in reader(image)]
+    try:
+        words = reader(image)
+    except Exception as err:  # a broken reader must not crash a match; it is reported instead
+        if repr(err) != repr(last_error):
+            print(f"Text reading failed: {err!r}")
+        last_error = err
+        return []
+    last_error = None
+    return [(text, tuple(v / factor for v in box)) for text, box in words]
 
 
 def words_in(box, grab=None):

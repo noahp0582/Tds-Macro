@@ -50,7 +50,8 @@ def check_text_reading():
     ImageDraw.Draw(image).text((20, 25), "Play Again", fill="black", font=ImageFont.load_default(size=56))
     words = textread.image_words(image)
     if textread.find_phrase(words, ["play again"]) is None:
-        raise RuntimeError(f"Windows text reader read {words!r} instead of 'Play Again'")
+        raise RuntimeError(f"Windows text reader read {words!r} instead of 'Play Again' "
+                           f"(error: {textread.last_error!r})")
     self_test_log("text reading ok: " + " ".join(t for t, _ in words))
 
 
@@ -64,7 +65,9 @@ def self_test(app):
         self_test_log("self-test timed out after 120 s")
         os._exit(2)
 
-    threading.Timer(120, give_up).start()  # never hang a build
+    timer = threading.Timer(120, give_up)
+    timer.daemon = True  # an early failure must exit right away, not wait for this timer
+    timer.start()  # never hang a build
     for name in SELF_TEST_MODULES:
         importlib.import_module(name)
     self_test_log("modules ok")

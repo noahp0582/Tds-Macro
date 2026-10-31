@@ -97,3 +97,38 @@ def test_word_fallback_is_throttled_when_a_screenshot_exists(monkeypatch, tmp_pa
     clock["now"] += 2.0
     ctx.find("skip.png")
     assert len(reads) == 2
+
+
+def test_windows_reader_result_is_parsed(monkeypatch):
+    import sys
+    import types
+
+    calls = []
+
+    def recognize_pil_sync(image, lang):
+        calls.append(lang)
+        if lang == "en-US":
+            raise AssertionError("language not installed")
+        return {"lines": [{"words": [{"text": "Play", "bounding_rect": {"x": 1, "y": 2, "width": 3, "height": 4}},
+                                     {"text": "Again", "bounding_rect": {"x": 5, "y": 2, "width": 6, "height": 4}}]}]}
+
+    monkeypatch.setitem(sys.modules, "winocr", types.SimpleNamespace(recognize_pil_sync=recognize_pil_sync))
+    assert textread._windows_words(None) == [("Play", (1, 2, 3, 4)), ("Again", (5, 2, 6, 4))]
+    assert calls == ["en-US", "en"]
+
+
+def test_reader_failure_is_reported_not_raised(monkeypatch):
+    def broken(image):
+        raise RuntimeError("no reader")
+
+    monkeypatch.setattr(textread, "backend", lambda: "windows")
+    monkeypatch.setattr(textread, "_windows_words", broken)
+
+    class Image:
+        height, width = 500, 500
+
+        def convert(self, mode):
+            return self
+
+    assert textread.image_words(Image()) == []
+    assert "no reader" in repr(textread.last_error)
