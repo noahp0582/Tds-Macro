@@ -30,6 +30,8 @@ DEVLOGS = ROOT / "devlogs"
 SHOT_CAP = 1500
 CROPS_PER_TEMPLATE = 20
 MISS_SHOT_EVERY_S = 3
+GAVE_UP_SHOT_EVERY_S = 30  # some waits retry often (placing while short on money)
+GAVE_UP_MAX_WORDS = 60
 NEAR_MISS = 0.08
 SHOT_WIDTH = 1280
 UPLOAD_PART_BYTES = 90 * 1024 * 1024
@@ -201,6 +203,22 @@ class DevLog:
             spot = (best.x - best.w / 2, best.y - best.h / 2, best.w, best.h)
             self.shot(f"miss-{template}", client, [(search, "red", f"search {template}"),
                                                   (spot, "yellow", f"best {best.score:.2f} < {threshold:.2f}")])
+
+    def gave_up(self, name, client, area, phrases, words):
+        """A wait ran out: picture of where it looked (red) and every word it read (yellow)."""
+        if not self.capture:
+            return
+        from . import vision
+
+        self.event("gave_up", template=name, area=area, phrases=phrases, read=" ".join(t for t, _ in words)[:300])
+        key = f"gave-up-{name}"
+        if time.time() - self.last_miss_shot.get(key, 0) < GAVE_UP_SHOT_EVERY_S:
+            return
+        self.last_miss_shot[key] = time.time()
+        search = vision.region_box(client, area) if area else client
+        marks = [(search, "red", "looked for: " + (" / ".join(phrases) or name))]
+        marks += [(box, "yellow", text) for text, box in words[:GAVE_UP_MAX_WORDS]]
+        self.shot(key, client, marks)
 
     def ocr(self, region, client, fraction, text):
         if not self.enabled:

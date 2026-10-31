@@ -96,7 +96,7 @@ Every match adds a row to `stats.csv`. The **Stats** page (Show advanced pages i
 ## Developer mode
 **Developer** page (Show advanced pages in Settings). Turn it on, and each session records what the macro saw and did in `devlogs/<date-time>/`:
 - `events.jsonl`: every log line, phase change and timing, click and key press, template search (hit or miss, with score), OCR read, strat step with a tower snapshot, walk route, ability press, recovery and error traceback.
-- `shots/`: Roblox window screenshots at every phase change, before and after every strat step, after every walk route, on every template miss (search area in red, best spot in yellow with its score), and every 10 seconds.
+- `shots/`: Roblox window screenshots at every phase change, before and after every strat step, after every walk route, on every template miss (search area in red, best spot in yellow with its score), when it gives up waiting for a button (red: where it looked; yellow: every word it read), and every 10 seconds.
 - `crops/`: the exact screen patch of template hits and near misses, plus OCR crops.
 - `video/`: one clip per match and lobby visit, stamped with time, phase and strat line (600 MB cap per session).
 

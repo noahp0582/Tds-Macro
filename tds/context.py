@@ -158,6 +158,11 @@ class Context:
             if match:
                 return match
             self.sleep(interval_ms)
+        if self.dev.capture:
+            client = self.client()
+            phrases = textread.phrases_for(name, self.cfg["text_targets"])
+            box = vision.region_box(client, area) if area else client
+            self.dev.gave_up(name, client, area, phrases, textread.words_in(box) if phrases else [])
         return None
 
     def ocr(self, region_key):

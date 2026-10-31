@@ -400,3 +400,41 @@ def test_unwritable_logs_folder_refused(tmp_path):
     blocker.write_text("x")
     with pytest.raises(OSError):
         devlog.check_writable(blocker / "sub")
+
+
+# ---------------------------------------------------------------- gave-up pictures
+
+def gave_up_ctx(tmp_path, monkeypatch, capture=True):
+    from tds import textread
+
+    cfg = dev_cfg()
+    ctx = Context(cfg, log=lambda _: None, dev=DevLog(cfg, capture=capture, root=tmp_path))
+    monkeypatch.setattr(ctx, "client", lambda: (0, 0, 1920, 1080))
+    shots = []
+    monkeypatch.setattr(ctx.dev, "shot", lambda label, client, marks=(): shots.append((label, marks)))
+    words = [("Plays", (900, 700, 80, 30)), ("Shop", (1000, 700, 60, 30))]
+    monkeypatch.setattr(textread, "words_in", lambda box, grab=None: words)
+    return ctx, shots
+
+
+def test_gave_up_picture_shows_where_it_looked_and_what_it_read(tmp_path, monkeypatch):
+    ctx, shots = gave_up_ctx(tmp_path, monkeypatch)
+    assert ctx.wait_for("play.png", 0) is None
+    assert ctx.wait_for("play.png", 0) is None  # within 30 s: no second picture
+    assert len(shots) == 1
+    label, marks = shots[0]
+    assert label == "gave-up-play.png"
+    assert marks[0] == ((0, 0, 1920, 1080), "red", "looked for: play")
+    assert [(color, text) for _, color, text in marks[1:]] == [("yellow", "Plays"), ("yellow", "Shop")]
+    ctx.dev.close()
+    gave = [e for e in events(ctx.dev) if e["kind"] == "gave_up"]
+    assert len(gave) == 2 and gave[0]["read"] == "Plays Shop"
+
+
+def test_no_gave_up_picture_in_a_test_run(tmp_path, monkeypatch):
+    from tds import textread
+
+    ctx, shots = gave_up_ctx(tmp_path, monkeypatch, capture=False)
+    monkeypatch.setattr(textread, "words_in", lambda box, grab=None: pytest.fail("no extra screen read"))
+    ctx.wait_for("play.png", 0)
+    assert shots == []
