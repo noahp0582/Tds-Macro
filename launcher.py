@@ -1,0 +1,76 @@
+"""Entry point for TDS Macro.exe (built by .github/workflows/build-exe.yml).
+
+python launcher.py               open the macro
+python launcher.py --self-test   open and close the window, import every library, exit 0 (build check)
+"""
+
+import sys
+import traceback
+import webbrowser
+from pathlib import Path
+
+TESSERACT_DEFAULT = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+TESSERACT_DOWNLOAD = "https://github.com/UB-Mannheim/tesseract/wiki"
+
+
+def tesseract_ok():
+    """True when Tesseract OCR can run. Points pytesseract at the default install folder if needed."""
+    try:
+        import pytesseract
+
+        if TESSERACT_DEFAULT.exists():
+            pytesseract.pytesseract.tesseract_cmd = str(TESSERACT_DEFAULT)
+        pytesseract.get_tesseract_version()
+        return True
+    except Exception:  # missing binary, missing module or a broken install all mean "not usable"
+        return False
+
+
+SELF_TEST_MODULES = ["cv2", "numpy", "pyautogui", "pydirectinput", "pytesseract", "requests",
+                     "pynput.keyboard", "pynput.mouse", "PIL.ImageDraw", "matplotlib.backends.backend_tkagg"]
+
+
+def self_test(app):
+    """Fail the build if the exe is missing a library that is only imported later, at match time."""
+    import importlib
+
+    for name in SELF_TEST_MODULES:
+        importlib.import_module(name)
+    app.after(1500, app.destroy)
+    app.mainloop()
+    print("self-test ok")
+
+
+def main():
+    from tds import config
+
+    config.STRATS.mkdir(exist_ok=True)
+    config.TEMPLATES.mkdir(exist_ok=True)
+    import gui
+
+    app = gui.App()
+    if "--self-test" in sys.argv:
+        return self_test(app)
+    if not tesseract_ok() and gui.messagebox.askyesno(
+            "Tesseract OCR missing",
+            "The macro reads wave numbers and map names with Tesseract OCR, which is not installed.\n\n"
+            "Open the download page now?"):
+        webbrowser.open(TESSERACT_DOWNLOAD)
+    app.mainloop()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        from tds.config import ROOT
+
+        log = ROOT / "launcher-error.log"
+        log.write_text(traceback.format_exc(), encoding="utf-8")
+        try:
+            from tkinter import messagebox
+
+            messagebox.showerror("TDS Macro could not start", f"{traceback.format_exc()[-1500:]}\n\nSaved to {log}")
+        except Exception:
+            print(traceback.format_exc(), file=sys.stderr)
+        sys.exit(1)

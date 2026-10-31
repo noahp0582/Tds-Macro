@@ -10,3 +10,7 @@ templates/history/
 strats/community/
 strats/quarantine/
 strats/staging/
+build/
+dist/
+*.spec
+launcher-error.log

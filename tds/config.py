@@ -2,10 +2,12 @@
 
 import copy
 import json
+import sys
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+# In the exe, user files live next to TDS Macro.exe, not in PyInstaller's temporary unpack folder.
+ROOT = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parent.parent
 SETTINGS_PATH = ROOT / "settings.json"
 TEMPLATES = ROOT / "templates"
 STRATS = ROOT / "strats"
