@@ -63,6 +63,10 @@ def app(folders, monkeypatch, tmp_path):
     monkeypatch.setattr(config.load, "__defaults__", (tmp_path / "settings.json",))
     monkeypatch.setattr(config.save, "__defaults__", (tmp_path / "settings.json",))
     monkeypatch.setattr(gui.launcher, "tesseract_ok", lambda: True)
+    monkeypatch.setattr(config, "LOAD_WARNING", "")
+    for name in ("showinfo", "showwarning", "showerror", "askyesno", "askokcancel"):
+        # a modal dialog would wait forever on a build machine
+        monkeypatch.setattr(gui.messagebox, name, lambda *a, **k: pytest.fail(f"unexpected dialog: {a}"))
     (config.STRATS / "a.strat").write_text(STRAT_TEXT.format(title="Coin farm", map="Dead Ahead"))
     (config.STRATS / "community" / "b.strat").write_text(STRAT_TEXT.format(title="Mini rush", map="Crossroads"))
     try:
@@ -119,11 +123,9 @@ def test_phone_switch_while_running_waits_for_match(app, monkeypatch):
     assert reply == "Switching to Coin farm after this match." and switched == ["Coin farm"]
 
 
-def test_phone_start_without_dialogs(app, monkeypatch):
-    shown = []
-    monkeypatch.setattr(gui.messagebox, "showinfo", lambda *a, **k: shown.append(a))
-    app.home.strat.set("")
-    assert "Pick a strat" in app.home.start(interactive=False) and shown == []
+def test_phone_start_without_dialogs(app):
+    app.home.strat.set("")  # any dialog would fail the test through the fixture
+    assert "Pick a strat" in app.home.start(interactive=False)
 
 
 def test_timed_out_phone_command_never_runs_later(app):

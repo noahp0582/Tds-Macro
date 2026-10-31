@@ -489,7 +489,8 @@ class HomePage(ttk.Frame):
                 return "Not started"
         else:
             for path in paths:
-                report, _ = scanner.scan_file(path)
+                # local files; skip the slow Defender pass so the phone reply never times out
+                report, _ = scanner.scan_file(path, antivirus_scan=False)
                 if report.level == scanner.DANGER:
                     return "Blocked by the safety scan:\n" + report.text()
         dry = self.dry_run.get()
@@ -512,7 +513,7 @@ class HomePage(ttk.Frame):
         paths = list_strats()
         if not 0 <= index < len(paths):
             return "That strat is gone. Send !strats for the current list."
-        report, _ = scanner.scan_file(paths[index])
+        report, _ = scanner.scan_file(paths[index], antivirus_scan=False)  # see start(): keep the reply fast
         if report.level == scanner.DANGER:
             return "Blocked by the safety scan:\n" + report.text()
         try:

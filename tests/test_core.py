@@ -137,7 +137,8 @@ def test_watchdog_flags_expired_phase():
     assert "timed out" in ctx.recovery_reason
 
 
-def test_corrupt_settings_fall_back_to_defaults(tmp_path):
+def test_corrupt_settings_fall_back_to_defaults(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "LOAD_WARNING", "")  # restored afterwards, so later tests see no warning
     path = tmp_path / "settings.json"
     path.write_text('{"keys": {')
     assert config.load(path)["keys"]["upgrade"] == "e"

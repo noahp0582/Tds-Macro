@@ -22,6 +22,7 @@ jobs:
       - name: Install
         run: python -m pip install -r requirements.txt pyinstaller
       - name: Tests (no exe from a failing build)
+        timeout-minutes: 10
         run: python -m pytest -q
       - name: Build TDS Macro.exe
         run: >
