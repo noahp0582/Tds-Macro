@@ -4,7 +4,9 @@ A Python macro for Roblox Tower Defense Simulator. It plays community `.strat` f
 
 Its features and flow follow [Ultimate Macro New Era](https://github.com/UltimateMacro/Ultimate-Macro-New-Era). This is an independent Python rewrite, not an official build. It contains none of their code or images. Credit for the original design and the `.strat` format goes to the Ultimate Macro team and Darksen.
 
-It uses mouse clicks, key presses and screenshots only. Automating Roblox breaks Roblox's rules and can get your account banned. Use it at your own risk.
+It uses mouse clicks, key presses and screenshots only. Automating Roblox breaks Roblox's rules and can get your account banned. Use it at your own risk. Not affiliated with Roblox Corporation or Paradoxum Games.
+
+Personal use only: see [LICENSE](LICENSE). Uploading, rating, commenting or sharing logs in the community follows the [community terms](community_repo/TERMS.md), which the app shows once before your first post.
 
 ## Download the exe (easiest)
 1. Open the repo's **Releases** page on GitHub and download `TDS-Macro-windows.zip` from the newest build.

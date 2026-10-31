@@ -181,3 +181,58 @@ def test_check_pr_script(tmp_path):
     assert subprocess.run([sys.executable, str(script), str(tmp_path), str(changes), str(banned)]).returncode == 1
     changes.write_text("A\t.github/workflows/scan.yml")
     assert subprocess.run([sys.executable, str(script), str(tmp_path), str(changes), str(tmp_path / "none.json")]).returncode == 1
+
+
+# ---------------------------------------------------------------- delete my uploads
+
+UID = "abcdef123456"
+
+
+def delete_setup(requester="alice", authors=("alice",)):
+    gh = FakeGitHub()
+    gh.files.update(upload_files(UID))
+    gh.files[f"debug/{UID}/session.zip"] = b"zip"
+    gh.files["community/999999999999/y/y.strat"] = STRAT  # someone else's upload stays
+    gh.authors = {f"community/{UID}": list(authors), f"debug/{UID}": list(authors)}
+    issue = gh.add_issue(f"Delete my uploads {UID}", labels=(), user=requester)
+    return gh, issue
+
+
+def run_issue(gh, issue):
+    automod.run("issues", {"issue": issue, "repository": {"owner": {"login": "noahp0582"}}}, REPO, "tok", http=gh)
+
+
+def test_owner_deletes_all_their_uploads():
+    gh, issue = delete_setup()
+    run_issue(gh, issue)
+    assert not any(UID in path for path in gh.files)
+    assert "community/999999999999/y/y.strat" in gh.files
+    assert issue["state"] == "closed" and "Removed 3 files" in issue["comments"][0]["body"]
+    assert "delete uploads" in gh.files["moderation/log.md"].decode()
+
+
+def test_stranger_cannot_delete_and_is_held():
+    gh, issue = delete_setup(requester="mallory")
+    run_issue(gh, issue)
+    assert f"debug/{UID}/session.zip" in gh.files and issue["state"] == "open"
+    assert "Waiting for a moderator" in issue["comments"][0]["body"]
+
+
+def test_unknown_or_mixed_authors_are_held():
+    gh, issue = delete_setup(authors=("alice", None))
+    run_issue(gh, issue)
+    assert f"debug/{UID}/session.zip" in gh.files and issue["state"] == "open"
+
+
+def test_bad_uploader_id_refused():
+    gh = FakeGitHub()
+    issue = gh.add_issue("Delete my uploads ../moderation", labels=(), user="alice")
+    run_issue(gh, issue)
+    assert "12 characters" in issue["comments"][0]["body"]
+
+
+def test_banned_owner_can_still_delete():
+    gh, issue = delete_setup()
+    gh.files["moderation/banned.json"] = json.dumps({"ids": {UID: {}}, "users": {"alice": {}}, "strikes": {}}).encode()
+    run_issue(gh, issue)
+    assert not any(UID in path for path in gh.files) and issue["state"] == "closed"

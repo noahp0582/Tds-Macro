@@ -31,6 +31,7 @@ class FakeGitHub:
         self.users_age = users_age or {}
         self.remote_words = None  # LDNOOBW list text, None = download fails
         self.next_id = 1
+        self.authors = {}         # folder -> commit author logins (None = unknown email)
 
     # helpers for tests
     def add_issue(self, title, labels=("strat",), user="alice"):
@@ -164,6 +165,9 @@ class FakeGitHub:
                 pull["state"] = "merged"
                 self.files.update(pull["files"])
                 return Response(200, {"merged": True})
+        if rest == "/commits":
+            return Response(200, [{"author": {"login": login} if login else None}
+                                  for login in self.authors.get(params["path"], [])])
         if parts[0] == "commits" and parts[2] == "check-runs":
             pull = next(p for p in self.pulls if p["sha"] == parts[1])
             return Response(200, {"check_runs": [{"name": "scan", "conclusion": pull.get("ci", "success")}]})

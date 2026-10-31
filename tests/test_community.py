@@ -256,3 +256,20 @@ def test_rules_round_trip():
     assert moderation.get_rules(api)["hide_after_reports"] == 3
     moderation.save_rules(api, {"hide_after_reports": 5}, "me")
     assert moderation.get_rules(api)["hide_after_reports"] == 5
+
+
+def test_terms_copy_matches_and_covers_the_basics():
+    from pathlib import Path
+
+    copy = Path(__file__).resolve().parent.parent / "community_repo" / "TERMS.md"
+    assert copy.read_text() == community.TERMS
+    for phrase in ("not affiliated with Roblox", "CC0 1.0", "Roblox username, chat", "Delete my uploads"):
+        assert phrase in community.TERMS
+
+
+def test_request_delete():
+    gh = FakeGitHub()
+    kind, issue = community.request_delete(Api(REPO, "tok", gh), "abcdef123456")
+    assert kind == "posted" and issue["title"] == "Delete my uploads abcdef123456"
+    kind, url = community.request_delete(Api(REPO, "", gh), "abcdef123456")
+    assert kind == "browser" and "Delete+my+uploads+abcdef123456" in url

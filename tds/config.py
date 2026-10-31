@@ -146,6 +146,7 @@ DEFAULTS = {
         "token": "",        # empty = use the dev token
         "block_token": "",  # fine-grained, only "Block another user" (for real account blocks)
         "trusted_ids": [],  # uploader IDs whose images skip the image scan
+        "terms_version": 0,  # community terms version agreed to (0 = not yet)
     },
     "discord": {"enabled": False, "token": "", "channel_id": "", "user_id": "", "prefix": "!",
                 "summary_time": "08:00"},

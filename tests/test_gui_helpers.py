@@ -134,3 +134,23 @@ def test_timed_out_phone_command_never_runs_later(app):
     assert result is None
     app.drain()
     assert ran == []
+
+
+def test_terms_asked_once_per_version(monkeypatch):
+    from types import SimpleNamespace
+
+    from tds import community
+
+    saved, asked = [], []
+    monkeypatch.setattr(config, "save", lambda cfg: saved.append(cfg["community"]["terms_version"]))
+    app = SimpleNamespace(cfg=config.load("/nonexistent"))
+
+    assert not gui.ensure_terms(app, ask=lambda a, text: asked.append(text) or False)  # Cancel
+    assert saved == [] and app.cfg["community"]["terms_version"] == 0
+
+    assert gui.ensure_terms(app, ask=lambda a, text: asked.append(text) or True)
+    assert gui.ensure_terms(app, ask=lambda a, text: pytest.fail("asked again for the same version"))
+    assert saved == [community.TERMS_VERSION] and len(asked) == 2
+
+    monkeypatch.setattr(community, "TERMS_VERSION", community.TERMS_VERSION + 1)
+    assert gui.ensure_terms(app, ask=lambda a, text: asked.append(text) or True) and len(asked) == 3

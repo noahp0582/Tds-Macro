@@ -7,6 +7,12 @@ Strats shared by players of the TDS Macro. Download and upload them from the mac
 - No links, no scripts, no keys that leave the game (Windows key, Alt, Ctrl, Tab, Delete, `/` chat).
 - Clicks must stay inside the game window.
 - Be kind in comments. Links in comments are removed automatically.
+- Moderators and auto-mod can remove uploads, comments, ratings and reports, and ban uploader IDs and GitHub accounts, without notice.
+
+## Terms and license
+- Uploading, rating, commenting, reporting or sharing debug logs means agreeing to [TERMS.md](TERMS.md). The macro shows them once before your first post.
+- Strats and templates in `community/` are CC0 1.0: anyone may use them for anything. Details in [LICENSE](LICENSE).
+- **Delete my uploads** in the macro's Community tab opens an issue titled `Delete my uploads <uploader id>`. Auto-mod removes `community/<id>/` and `debug/<id>/` when the issue author's GitHub account made those uploads; otherwise a moderator decides.
 
 ## How uploads are checked
 1. The macro scans every file on the uploader's PC before upload and again on the downloader's PC before saving.

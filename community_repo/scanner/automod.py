@@ -10,6 +10,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -27,6 +28,8 @@ DEFAULT_RULES = {"auto_merge": "trusted", "trusted_ids": [], "max_prs_per_day": 
 GOOD_AFTER_DAYS = 7
 MAX_PHRASES = 5000
 LINK = scan.LINK
+DELETE_TITLE = "Delete my uploads"
+UPLOAD_ID = re.compile(r"^[0-9a-f]{12}$")
 
 
 class Repo:
@@ -313,8 +316,40 @@ class AutoMod:
                 self.learn_bad([(c.get("body") or "", uploader) for c in comments
                                 if uploader and c["user"]["login"] == uploader])
 
+    def handle_delete_request(self, issue):
+        """'Delete my uploads <id>': remove community/<id>/ and debug/<id>/ when the issue author made them.
+        Anyone can read uploader IDs from folder names, so ownership is checked through commit authors."""
+        number, login = issue["number"], issue["user"]["login"]
+        uid = issue["title"][len(DELETE_TITLE):].strip()
+        if not UPLOAD_ID.match(uid):
+            self.comment(number, "Not removed: the uploader ID must be 12 characters, 0-9 and a-f.")
+            return
+        folders = [f"community/{uid}", f"debug/{uid}"]
+        authors = set()
+        for folder in folders:
+            for commit in self.repo.json("GET", "/commits", params={"path": folder, "per_page": 100}) or []:
+                authors.add((commit.get("author") or {}).get("login"))  # None when GitHub cannot match the email
+        tree = self.repo.json("GET", "/git/trees/main", params={"recursive": "1"}) or {}
+        files = [(e["path"], e["sha"]) for e in tree.get("tree", [])
+                 if e.get("type") == "blob" and e["path"].startswith(tuple(f + "/" for f in folders))]
+        if not files:
+            self.comment(number, f"Nothing to remove: there are no uploads for {uid}.")
+        elif login not in authors or authors - {login, self.owner, "github-actions[bot]"}:
+            self.comment(number, "Waiting for a moderator: these uploads were not all made by your GitHub account.")
+            self.log("hold delete", f"#{number} {uid}", f"requested by {login}, uploaded by {sorted(map(str, authors))}")
+            return
+        else:
+            for path, sha in files:
+                self.repo.json("DELETE", f"/contents/{quote(path)}",
+                               json={"message": f"Delete uploads of {uid} (#{number})", "sha": sha, "branch": "main"})
+            self.comment(number, f"Removed {len(files)} files.")
+            self.log("delete uploads", uid, f"requested by {login} in #{number}, {len(files)} files")
+        self.repo.json("PATCH", f"/issues/{number}", json={"state": "closed"})
+
     def handle_issue(self, issue):
         login = issue["user"]["login"]
+        if issue["title"].startswith(DELETE_TITLE) and issue.get("state") == "open":
+            return self.handle_delete_request(issue)  # banned people may still remove their own data
         data, _ = self.banned()
         if login in data["users"] and issue.get("state") == "open":
             self.comment(issue["number"], "Closed automatically: the author is banned from this repo.")

@@ -82,6 +82,39 @@ def open_path(path):
         messagebox.showinfo("Folder", str(path))
 
 
+def terms_dialog(app, text):
+    """Show the community terms. True when the user presses I agree."""
+    colors = PALETTE[app.cfg["ui"].get("theme", "dark")]
+    window = tk.Toplevel(app, bg=colors["bg"])
+    window.title("Community terms")
+    window.transient(app)
+    box = ScrolledText(window, width=90, height=28, wrap="word", padx=10, pady=8)
+    box.insert("1.0", text)
+    box.configure(state="disabled")
+    box.pack(fill="both", expand=True, padx=12, pady=(12, 6))
+    agreed = tk.BooleanVar(value=False)
+    buttons = tk.Frame(window, bg=colors["bg"])  # a plain Tk frame: the Toplevel has no ttk background
+    buttons.pack(fill="x", padx=12, pady=(0, 12))
+    ttk.Button(buttons, text="I agree", style="Accent.TButton",
+               command=lambda: (agreed.set(True), window.destroy())).pack(side="right")
+    ttk.Button(buttons, text="Cancel", command=window.destroy).pack(side="right", padx=6)
+    restyle(window, colors)
+    window.grab_set()
+    window.wait_window()
+    return agreed.get()
+
+
+def ensure_terms(app, ask=terms_dialog):
+    """Ask for the community terms once per version before anything is posted. True when agreed."""
+    if app.cfg["community"].get("terms_version") == community.TERMS_VERSION:
+        return True
+    if not ask(app, community.TERMS):
+        return False
+    app.cfg["community"]["terms_version"] = community.TERMS_VERSION
+    config.save(app.cfg)
+    return True
+
+
 # ---------------------------------------------------------------- screen picking
 
 def drag_box(root, done):
@@ -1347,6 +1380,8 @@ class DeveloperTab(ttk.Frame):
         if session is None:
             messagebox.showinfo("Share debug logs", "No dev log sessions yet. Turn on Developer mode and play a match first.")
             return
+        if not ensure_terms(self.app):
+            return
         if not messagebox.askyesno("Share debug logs", (
                 f"Share {session.name} with the developer?\n\n"
                 "The screenshots and logs will be PUBLIC in the community repo on GitHub. They can show your "
@@ -1507,6 +1542,8 @@ class CommunityTab(ttk.Frame):
         for text, command in (("Refresh", self.refresh), ("Download", self.download), ("Upload", self.upload),
                               ("Scan a file", self.scan_file), ("Open quarantine", self.open_quarantine)):
             ttk.Button(buttons, text=text, command=command).pack(side="left", padx=2)
+        ttk.Button(buttons, text="Delete my uploads", command=self.delete_mine).pack(side="right", padx=2)
+        ttk.Button(buttons, text="Terms", command=lambda: terms_dialog(app, community.TERMS)).pack(side="right", padx=2)
 
         lower = ttk.Frame(self)
         lower.pack(fill="both", expand=True, pady=6)
@@ -1606,6 +1643,8 @@ class CommunityTab(ttk.Frame):
         self.background(lambda: community.download(api, upload, strats_dir, templates_dir, trusted), done)
 
     def upload(self):
+        if not ensure_terms(self.app):
+            return
         path = filedialog.askopenfilename(initialdir=config.STRATS, filetypes=[("Strat", "*.strat")])
         if not path:
             return
@@ -1649,6 +1688,8 @@ class CommunityTab(ttk.Frame):
         if not upload:
             messagebox.showinfo("Community", "Select an upload first.")
             return
+        if not ensure_terms(self.app):
+            return
         api = self.api()
 
         def done(result):
@@ -1657,6 +1698,21 @@ class CommunityTab(ttk.Frame):
             else:
                 self.refresh()
         self.background(lambda: action(api, upload), done)
+
+    def delete_mine(self):
+        if not messagebox.askyesno("Delete my uploads", (
+                f"Remove all strats and shared debug logs of uploader ID {self.my_id}?\n\n"
+                "This opens a GitHub issue. Auto-mod removes them when your GitHub account made those uploads; "
+                "otherwise a moderator decides. Ratings and comments you made stay; you can delete those on GitHub.")):
+            return
+        api = self.api()
+
+        def done(result):
+            if result[0] == "browser":
+                webbrowser.open(result[1])  # no token: the user submits the prefilled issue themselves
+            else:
+                messagebox.showinfo("Delete my uploads", "Request sent. Auto-mod answers on the issue within a few minutes.")
+        self.background(lambda: community.request_delete(api, self.my_id), done)
 
     def rate(self):
         self.post(lambda api, u: community.rate(api, u["key"], self.stars.get(), self.text.get(), u["issue"]))
