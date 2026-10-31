@@ -169,7 +169,8 @@ PHASES = {
 }
 ROUTES = {"map_model": "From the lobby spawn to the map selection model (the E prompt should show)",
           "vote_board": "From the map model to the vote board (the E prompt should show)"}
-REGIONS = {"reward_coins": "Coins earned, on the end screen (for coins per hour)",
+REGIONS = {"money": "Your cash during a match (upgrades wait until you can afford them)",
+           "reward_coins": "Coins earned, on the end screen (for coins per hour)",
            "reward_xp": "XP earned, on the end screen (for XP per hour)",
            "map_name": "Map name at the top of the screen during a match",
            "target_text": "Target text in an open tower panel (First, Strongest...)",

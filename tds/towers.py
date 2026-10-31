@@ -16,6 +16,8 @@ Templates used (templates/*.png, captured by you):
 import time
 from dataclasses import dataclass, field
 
+from . import textread, vision
+
 from .strat import TARGETS, scale_point
 
 PLACE_ATTEMPTS = 13
@@ -79,6 +81,39 @@ def close_menu(ctx, state):
         state.last_opened = None
 
 
+def read_money(ctx):
+    """Cash on screen, or None (money area not set or unreadable)."""
+    if ctx.dry_run or not ctx.cfg["ui"]["regions_set"].get("money"):
+        return None
+    return vision.parse_number(ctx.ocr("money"))
+
+
+def upgrade_price(ctx):
+    """The number next to the word 'Upgrade' in the open tower panel, or None."""
+    if ctx.dry_run:
+        return None
+    words = textread.words_in(ctx.client())
+    hit = textread.find_phrase(words, ["upgrade"])
+    if hit is None:
+        return None
+    x, y, w, h = hit
+    middle = y + h / 2
+    prices = [(abs(bx - (x + w)) + abs(by + bh / 2 - middle), vision.parse_number(text))
+              for text, (bx, by, bw, bh) in words
+              if vision.parse_number(text) is not None and abs(by + bh / 2 - middle) <= 2 * h
+              and x <= bx <= x + w + 400]
+    return min(prices)[1] if prices else None
+
+
+def placed_at(ctx, x, y):
+    """Did a tower really land here? Click the spot and see whether a tower panel opens."""
+    ctx.click(x, y)
+    if ctx.wait_for("tower_menu.png", 0.6):
+        ctx.unfocus()
+        return True
+    return False
+
+
 def _deadline(ctx):
     """Start a capped wait. Refreshes the step phase so the watchdog allows the full cap."""
     ctx.phase("playing_step", "step")
@@ -92,6 +127,9 @@ def spawn(ctx, state, x, y, slot, tower_id):
     ctx.log(f"Placing {tower_id} (slot {slot}) at {x},{y}")
     close_menu(ctx, state)
     deadline = _deadline(ctx)
+    # With the tower panel screenshot we can check that the tower really landed; without it we
+    # can only trust the error messages (shortcut: capture tower_menu.png in Setup to verify).
+    verify = not ctx.dry_run and vision.template_exists("tower_menu.png")
     attempt = 0
     while attempt < PLACE_ATTEMPTS:
         if time.time() > deadline:
@@ -103,16 +141,20 @@ def spawn(ctx, state, x, y, slot, tower_id):
         ctx.sleep(300)
         if ctx.dry_run:
             break
-        if ctx.visible("get_more.png"):
-            # Not enough money: cancel and wait without spending a placement attempt.
-            ctx.press(ctx.key("cancel"))
-            ctx.sleep(1000)
-            continue
         if ctx.visible("cannot_place.png"):
             ctx.press(ctx.key("cancel"))
             attempt += 1
             continue
-        break
+        if not verify:
+            if ctx.visible("get_more.png"):
+                ctx.press(ctx.key("cancel"))
+                ctx.sleep(1000)
+                continue
+            break
+        ctx.press(ctx.key("cancel"))  # leave placement mode if nothing was placed
+        if placed_at(ctx, sx + dx, sy + dy):
+            break
+        ctx.sleep(1000)  # not placed and no "cannot place": not enough money yet, same spot again
     else:
         ctx.press(ctx.key("cancel"))
         raise StepFailed(f"Could not place {tower_id} after {PLACE_ATTEMPTS} spots")
@@ -133,12 +175,13 @@ def upgrade(ctx, state, tower_id, skip_open=False, count=1, path=0, path_level=0
     key = ctx.key("upgrade_bottom") if tower.path == 2 else ctx.key("upgrade")
     for _ in range(count):
         deadline = _deadline(ctx)
-        while not ctx.dry_run:
+        while True:
+            if ctx.dry_run:
+                ctx.press(key)
+                break
             if ctx.visible("max_level.png"):
                 ctx.log(f"{tower_id} is fully upgraded")
                 return
-            if ctx.visible("upgrade_ready.png"):
-                break
             if time.time() > deadline:
                 ctx.log(f"Upgrade of {tower_id} waited 5 minutes, moving on")
                 return
@@ -146,10 +189,25 @@ def upgrade(ctx, state, tower_id, skip_open=False, count=1, path=0, path_level=0
                 state.last_opened = None
                 if not open_menu(ctx, state, tower_id, tower):
                     return
-            ctx.sleep(250)
-        ctx.press(key)
+            if not ctx.visible("upgrade_ready.png"):
+                ctx.sleep(250)
+                continue
+            money, price = read_money(ctx), upgrade_price(ctx)
+            if money is not None and price is not None and money < price:
+                ctx.sleep(500)  # cannot afford it yet
+                continue
+            ctx.press(key)
+            ctx.sleep(max(ctx.cfg["options"]["upgrade_delay_ms"], 350))  # past the 0.3 s screen-read cache
+            if money is None and price is None:
+                break  # nothing to check against: trust the press (old behaviour)
+            after_money, after_price = read_money(ctx), upgrade_price(ctx)
+            money_dropped = money is not None and after_money is not None and after_money < money
+            price_changed = price is not None and after_price != price and (
+                after_price is not None or ctx.visible("max_level.png"))
+            if money_dropped or price_changed:
+                break
+            ctx.sleep(1000)  # the press bought nothing: wait for money, then try again
         tower.level += 1
-        ctx.sleep(ctx.cfg["options"]["upgrade_delay_ms"])
 
 
 def sell(ctx, state, tower_id):

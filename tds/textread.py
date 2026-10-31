@@ -96,6 +96,12 @@ def words_in(box, grab=None):
     return words
 
 
+def invalidate():
+    """Forget the cached screen read (the screen changes after any click or key press)."""
+    with _lock:
+        _cache.clear()
+
+
 def read_text(box, grab=None):
     return " ".join(text for text, _ in words_in(box, grab))
 

@@ -7,7 +7,7 @@ works everywhere from one switch.
 import threading
 import time
 
-from . import inputs, vision, window
+from . import inputs, textread, vision, window
 from .devlog import DevLog
 
 
@@ -193,6 +193,7 @@ class Context:
 
     def click(self, x, y, button="left", delay=True):
         self.check()
+        textread.invalidate()  # the screen changes after input
         self.dev.event("input", action="click", x=x, y=y, button=button)
         if self.dry_run:
             self.log(f"  [dry] click {x},{y} {button}")
@@ -211,6 +212,7 @@ class Context:
 
     def press(self, key):
         self.check()
+        textread.invalidate()  # the screen changes after input
         self.dev.event("input", action="press", key=key)
         if self.dry_run:
             self.log(f"  [dry] press {key}")
@@ -220,6 +222,7 @@ class Context:
 
     def hold(self, key, ms):
         self.check()
+        textread.invalidate()  # the screen changes after input
         self.dev.event("input", action="hold", key=key, ms=ms)
         if self.dry_run:
             self.log(f"  [dry] hold {key} {ms}ms")
@@ -228,6 +231,7 @@ class Context:
 
     def write(self, text):
         self.check()
+        textread.invalidate()  # the screen changes after input
         self.dev.event("input", action="type", text=text)
         if self.dry_run:
             self.log(f"  [dry] type {text!r}")
