@@ -176,7 +176,7 @@ def change_targets(ctx, state, tower_id, target):
     if not open_menu(ctx, state, tower_id, tower):
         return
     for _ in range(len(TARGETS) + 1):
-        if ctx.dry_run or target.lower() in ctx.ocr("target_text").lower():
+        if ctx.dry_run or target.lower() in ctx.ocr_expect("target_text", TARGETS).lower():
             close_menu(ctx, state)
             return
         button = ctx.find("target_button.png")

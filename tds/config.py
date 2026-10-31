@@ -52,6 +52,7 @@ DEFAULTS = {
         "upgrade_delay_ms": 200,
         "action_delay_ms": 250,
         "confidence": 0.7,
+        "template_confidence": {},  # per-template overrides, written by the auto-tuner
         "dry_run": False,
     },
     # Walk routes: list of [key, milliseconds]. Tune these in Settings if the lobby changes.
@@ -93,6 +94,20 @@ DEFAULTS = {
     "roblox": {"vip_link": "", "launch_wait_s": 25},
     "webhook": {"url": "", "screenshot": True},
     "party": {"enabled": False, "role": "Host", "members": ""},
+    "dev": {
+        "enabled": False,
+        "every_step_shots": True,
+        "heartbeat_s": 10,
+        "record_video": True,
+        "video_fps": 5,
+        "video_budget_mb": 600,
+        "auto_tune": False,
+        "locked_templates": [],
+        "auto_upload": False,
+        "repo": "noahp0582/Tds-Macro",
+        "branch": "devlogs",
+        "token": "",
+    },
 }
 
 

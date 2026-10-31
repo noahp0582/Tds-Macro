@@ -79,6 +79,21 @@ Extras tab: Restart and Play Again toggles, map check, auto equip, playtime rewa
 ## Stats and Discord
 Every match adds a row to `stats.csv`. The Stats tab charts win rate per strat and match time. The Discord tab posts each result to a webhook, with an optional screenshot.
 
+## Developer mode
+Developer tab. Turn it on, and each session records what the macro saw and did in `devlogs/<date-time>/`:
+- `events.jsonl`: every log line, phase change and timing, click and key press, template search (hit or miss, with score), OCR read, strat step with a tower snapshot, walk route, ability press, recovery and error traceback.
+- `shots/`: Roblox window screenshots at every phase change, before and after every strat step, after every walk route, on every template miss (search area in red, best spot in yellow with its score), and every 10 seconds.
+- `crops/`: the exact screen patch of template hits and near misses, plus OCR crops.
+- `video/`: one clip per match and lobby visit, stamped with time, phase and strat line (600 MB cap per session).
+
+**Auto-tune** (checkbox) adjusts settings after each session, in small steps and only with repeated evidence: template confidence, phase timeouts, walk routes (from the correction search that runs when the E prompt is missing), OCR regions, and templates themselves (refreshed from strong matches, or replaced when the game UI changed, after 2 sessions in a row or when you press Accept). Every change is listed in the log and in `tuning.json`. "Revert last tune" undoes the last one. Lock a template to keep it out of tuning.
+
+**Upload** sends the session to your GitHub repo on a `devlogs` branch. Make a fine-grained token at GitHub, Settings, Developer settings, Personal access tokens, Fine-grained tokens: pick only this repo and give it **Contents: Read and write**. Paste it in the Developer tab and press Test upload.
+
+**Code fixes**: open a Claude session on this repo and say "check the devlogs" (or run `/devlog-review`). It reads the uploaded logs, fixes the code on a `claude/devlog-fixes` branch, runs the tests and tells you what to recapture.
+
+Privacy: everything is limited to the Roblox window, but your username, chat and other players can appear. Keep the repo private. The token and webhook URL are removed from uploads.
+
 ## Tests
 ```
 python -m pytest

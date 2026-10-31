@@ -13,7 +13,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from tds import config, recovery, runner, strat as S, vision
+from tds import config, devlog, recovery, runner, strat as S, tuner, vision
 from tds.context import Context
 from tds.recorder import Recorder
 
@@ -214,7 +214,9 @@ class StrategiesTab(ttk.Frame):
         except (OSError, S.StratError, ValueError) as err:
             messagebox.showerror("Cannot start", str(err))
             return
-        self.ctx = Context(self.app.cfg, log=self.app.log, dry_run=self.dry_run.get())
+        dry = self.dry_run.get()
+        dev = devlog.DevLog(self.app.cfg, capture=not dry)
+        self.ctx = Context(self.app.cfg, log=self.app.log, dry_run=dry, dev=dev)
         self.runner = runner.Runner(self.ctx, strats, self.rotation.get(), self.matches.get())
         try:
             self.hotkeys = runner.start_hotkeys(self.ctx)
@@ -613,6 +615,178 @@ class ExtrasTab(ttk.Frame):
         messagebox.showinfo("Extras", "Saved")
 
 
+# ---------------------------------------------------------------- Developer tab
+
+class DeveloperTab(ttk.Frame):
+    FLAGS = [("enabled", "Developer mode (record what the macro sees and does)"),
+             ("every_step_shots", "Screenshot before and after every strat step"),
+             ("record_video", "Record video of matches and lobby visits"),
+             ("auto_tune", "Auto-tune settings and templates after each session"),
+             ("auto_upload", "Upload the session to GitHub when it ends")]
+    FIELDS = [("heartbeat_s", "Heartbeat screenshot every (s)"), ("video_fps", "Video frames per second"),
+              ("video_budget_mb", "Video size limit per session (MB)"), ("repo", "GitHub repo (owner/name)"),
+              ("branch", "Upload branch"), ("token", "GitHub token (Contents: read and write)")]
+
+    def __init__(self, parent, app):
+        super().__init__(parent, padding=8)
+        self.app = app
+        dev = app.cfg["dev"]
+        self.flags, self.fields = {}, {}
+        for key, label in self.FLAGS:
+            var = tk.BooleanVar(value=dev[key])
+            ttk.Checkbutton(self, text=label, variable=var).pack(anchor="w")
+            self.flags[key] = var
+        form = ttk.Frame(self)
+        form.pack(fill="x", pady=6)
+        for row, (key, label) in enumerate(self.FIELDS):
+            ttk.Label(form, text=label).grid(row=row, column=0, sticky="w", padx=4, pady=1)
+            var = tk.StringVar(value=dev[key])
+            ttk.Entry(form, textvariable=var, width=50, show="*" if key == "token" else "").grid(row=row, column=1, sticky="w")
+            self.fields[key] = var
+        row = len(self.FIELDS)
+        ttk.Label(form, text="Locked templates (comma separated)").grid(row=row, column=0, sticky="w", padx=4)
+        self.locked = tk.StringVar(value=", ".join(dev["locked_templates"]))
+        ttk.Entry(form, textvariable=self.locked, width=50).grid(row=row, column=1, sticky="w")
+
+        buttons = ttk.Frame(self)
+        buttons.pack(fill="x", pady=4)
+        for text, command in (("Save", self.save), ("Test upload", self.test_upload),
+                              ("Upload last session", self.upload_last), ("Revert last tune", self.revert),
+                              ("Open devlogs folder", self.open_folder)):
+            ttk.Button(buttons, text=text, command=command).pack(side="left", padx=2)
+
+        ttk.Label(self, text="Template candidates (the game UI may have changed)", font=("", 10, "bold")).pack(anchor="w", pady=(10, 2))
+        panel = ttk.Frame(self)
+        panel.pack(fill="x")
+        self.candidates = tk.Listbox(panel, height=5, width=40)
+        self.candidates.pack(side="left")
+        self.candidates.bind("<<ListboxSelect>>", lambda _: self.preview())
+        self.current_img = ttk.Label(panel, text="current")
+        self.current_img.pack(side="left", padx=8)
+        self.candidate_img = ttk.Label(panel, text="candidate")
+        self.candidate_img.pack(side="left", padx=8)
+        cbuttons = ttk.Frame(self)
+        cbuttons.pack(fill="x", pady=4)
+        ttk.Button(cbuttons, text="Accept", command=self.accept).pack(side="left", padx=2)
+        ttk.Button(cbuttons, text="Reject", command=self.reject).pack(side="left", padx=2)
+        ttk.Button(cbuttons, text="Refresh", command=self.refresh_candidates).pack(side="left", padx=2)
+
+        ttk.Label(self, wraplength=820, justify="left", text=(
+            "Privacy: shots and video contain only the Roblox window, but your username, chat and other players "
+            "can appear. Upload only to a private repo. The token and webhook URL are removed from every upload. "
+            "To get code fixes from the logs, open a Claude session on this repo and say 'check the devlogs'.")).pack(anchor="w", pady=8)
+        self.refresh_candidates()
+
+    def build(self):
+        dev = dict(self.app.cfg["dev"])
+        for key, var in self.flags.items():
+            dev[key] = var.get()
+        for key, var in self.fields.items():
+            value = var.get().strip()
+            dev[key] = (float(value) if key == "heartbeat_s" else int(value)) if key in ("heartbeat_s", "video_fps", "video_budget_mb") else value
+        dev["locked_templates"] = [t.strip() for t in self.locked.get().split(",") if t.strip()]
+        if not devlog.REPO_RE.match(dev["repo"]):
+            raise ValueError("Repo must look like owner/name")
+        return dev
+
+    def save(self):
+        try:
+            self.app.cfg["dev"] = self.build()
+        except ValueError as err:
+            messagebox.showerror("Developer", str(err))
+            return
+        config.save(self.app.cfg)
+        messagebox.showinfo("Developer", "Saved")
+
+    def in_background(self, work, done_title):
+        def run():
+            try:
+                message = work() or "Done"
+            except Exception as err:
+                message = f"Failed: {err}"
+            self.app.log(f"{done_title}: {message}")
+            self.app.call(lambda: messagebox.showinfo(done_title, message))
+        threading.Thread(target=run, daemon=True).start()
+
+    def test_upload(self):
+        try:
+            dev = self.build()
+            uploader = devlog.Uploader(dev["repo"], dev["branch"], dev["token"])
+        except ValueError as err:
+            messagebox.showerror("Test upload", str(err))
+            return
+
+        def work():
+            uploader.ensure_branch()
+            uploader.put("devlogs/test.txt", b"TDS Macro test upload\n", "Dev log test upload")
+            return f"Wrote devlogs/test.txt to {dev['repo']} branch {dev['branch']}"
+        self.in_background(work, "Test upload")
+
+    def upload_last(self):
+        session = devlog.latest_session()
+        if session is None:
+            messagebox.showinfo("Upload", "No dev log sessions yet.")
+            return
+        cfg = json.loads(json.dumps(self.app.cfg))
+        try:
+            cfg["dev"] = self.build()
+        except ValueError as err:
+            messagebox.showerror("Upload", str(err))
+            return
+        self.in_background(lambda: devlog.upload_session(cfg, session, log=self.app.log) or f"Uploaded {session.name}", "Upload")
+
+    def revert(self):
+        messagebox.showinfo("Revert", tuner.revert_last_tune(self.app.cfg))
+        self.refresh_candidates()
+
+    def open_folder(self):
+        devlog.DEVLOGS.mkdir(exist_ok=True)
+        try:
+            import os
+
+            os.startfile(devlog.DEVLOGS)
+        except AttributeError:
+            messagebox.showinfo("Dev logs", str(devlog.DEVLOGS))
+
+    def refresh_candidates(self):
+        self.items = tuner.list_candidates()
+        self.candidates.delete(0, "end")
+        for item in self.items:
+            self.candidates.insert("end", f"{item['template']}  ({item['why']})")
+
+    def selected(self):
+        selection = self.candidates.curselection()
+        return self.items[selection[0]]["template"] if selection else None
+
+    def preview(self):
+        template = self.selected()
+        if not template:
+            return
+        current = config.TEMPLATES / template
+        candidate = config.TEMPLATES / "candidates" / f"{devlog.safe_name(template)}.png"
+        self.images = []
+        for label, path in ((self.current_img, current), (self.candidate_img, candidate)):
+            if path.exists():
+                image = tk.PhotoImage(file=str(path))
+                self.images.append(image)  # keep a reference or Tk drops the picture
+                label.configure(image=image, text="")
+            else:
+                label.configure(image="", text="(none)")
+
+    def accept(self):
+        template = self.selected()
+        if template:
+            tuner.accept_candidate(template)
+            self.app.log(f"Accepted new template {template}")
+            self.refresh_candidates()
+
+    def reject(self):
+        template = self.selected()
+        if template:
+            tuner.reject_candidate(template)
+            self.refresh_candidates()
+
+
 # ---------------------------------------------------------------- Stats tab
 
 class StatsTab(ttk.Frame):
@@ -683,6 +857,7 @@ class App(tk.Tk):
         tabs.add(SettingsTab(tabs, self), text="Settings")
         tabs.add(DiscordTab(tabs, self), text="Discord")
         tabs.add(ExtrasTab(tabs, self), text="Extras")
+        tabs.add(DeveloperTab(tabs, self), text="Developer")
         stats = StatsTab(tabs)
         tabs.add(stats, text="Stats")
         tabs.bind("<<NotebookTabChanged>>", lambda _: stats.refresh())

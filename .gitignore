@@ -3,3 +3,7 @@ __pycache__/
 stats.csv
 settings.json
 settings.json.bad-*
+devlogs/
+settings.json.pre-tune
+templates/candidates/
+templates/history/

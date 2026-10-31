@@ -4,6 +4,8 @@ Templates: victory.png, defeat.png, restart.png, play_again.png,
 revive.png (revive ticket prompt), cancel.png (its cancel button).
 """
 
+import time
+
 from .abilities import AbilityLoop
 from .towers import MatchState, StepFailed, run_step
 
@@ -37,6 +39,15 @@ def align_camera(ctx, strat=None, zoom=True):
         ctx.hold(direction, int(strat.number("moveDuration", 0)))
 
 
+def shot(ctx, label):
+    if not ctx.dry_run:
+        ctx.dev.shot(label, ctx.client())
+
+
+def towers_snapshot(state):
+    return {tid: [t.x, t.y, t.slot, t.level, t.path] for tid, t in state.towers.items()}
+
+
 def play(ctx, strat):
     """Run every step, then wait for the end screen. Returns 'win' or 'loss'."""
     state = MatchState(strat=strat, autoskip=strat.flag("autoSkip", "ON"))
@@ -47,13 +58,26 @@ def play(ctx, strat):
             result = match_result(ctx)
             if result:
                 return result
+            dev = ctx.dev
+            dev.line = step.line
+            dev.event("step_start", command=step.name, args=step.args, raw=step.raw)
+            if dev.every_step:
+                shot(ctx, f"L{step.line}-before-{step.name}")
+            started = time.time()
             try:
                 run_step(ctx, state, step)
             except StepFailed as err:
                 ctx.log(f"Line {step.line}: {err}. Waiting for the match to end.")
+                dev.event("step_failed", command=step.name, reason=str(err), towers=towers_snapshot(state))
+                shot(ctx, f"L{step.line}-failed-{step.name}")
                 break
+            dev.event("step_end", command=step.name, ms=int((time.time() - started) * 1000),
+                      towers=towers_snapshot(state))
+            if dev.every_step:
+                shot(ctx, f"L{step.line}-after-{step.name}")
         if ctx.dry_run:
             return "win"
+        ctx.dev.line = None
         ctx.phase("waiting_for_end", "match_end")
         ctx.log("All steps done, waiting for the match to end")
         while True:
@@ -63,6 +87,7 @@ def play(ctx, strat):
             ctx.sleep(1000)
     finally:
         abilities.stop()
+        ctx.dev.line = None
 
 
 def next_action(ctx, same_strat):

@@ -8,6 +8,7 @@ import threading
 import time
 
 from . import inputs, vision, window
+from .devlog import DevLog
 
 
 class Stopped(Exception):
@@ -19,19 +20,27 @@ class NeedRecovery(Exception):
 
 
 class Context:
-    def __init__(self, cfg, log=print, dry_run=False):
+    def __init__(self, cfg, log=print, dry_run=False, dev=None):
         self.cfg = cfg
-        self.log = log
+        self._log = log
         self.dry_run = dry_run
+        self.dev = dev or DevLog.disabled()
+        self.phase_ok = True  # False when the current phase ends in a recovery or stop
         self.stop_event = threading.Event()
         self.pause_event = threading.Event()
         self.lock = threading.RLock()  # background abilities and steps share the mouse
         self.phase_name = "idle"
         self.phase_deadline = None
+        self._phase_started = time.time()
+        self._phase_key = "idle"
         self._phase_lock = threading.Lock()
         self.recovery_reason = None
         self.owner = None  # thread that handles recovery; other threads never consume it
         self._dry_client = (0, 0, 1920, 1080)
+
+    def log(self, text):
+        self._log(text)
+        self.dev.event("log", text=text)
 
     # ------------------------------------------------ flow control
 
@@ -56,10 +65,21 @@ class Context:
 
     def phase(self, name, timeout_key=None):
         """Mark what the macro is doing; the watchdog relaunches if it runs past its timeout."""
-        seconds = self.cfg["timeouts"].get(timeout_key or name)
+        key = timeout_key or name
+        seconds = self.cfg["timeouts"].get(key)
         with self._phase_lock:
-            self.phase_name = name
+            previous, started, previous_key = self.phase_name, self._phase_started, self._phase_key
+            self.phase_name, self._phase_started, self._phase_key = name, time.time(), key
             self.phase_deadline = time.time() + seconds if seconds else None
+        ok, self.phase_ok = self.phase_ok, True
+        self.dev.phase = name
+        self.dev.event("phase", name=name, timeout_key=key, timeout_s=seconds, prev=previous,
+                       prev_key=previous_key, prev_ms=int((time.time() - started) * 1000), prev_ok=ok)
+        if name != previous and not self.dry_run and self.dev.capture:
+            try:
+                self.dev.shot(f"phase-{name}", self.client())
+            except NeedRecovery:
+                pass
 
     def extend_deadline(self, seconds):
         """Push the phase deadline back (used for paused time). Safe against a concurrent phase()."""
@@ -90,7 +110,13 @@ class Context:
     def find(self, name, area=None, confidence=None):
         if self.dry_run:
             return None
-        return vision.find(name, self.client(), area, confidence or self.cfg["options"]["confidence"])
+        threshold = self.cfg["options"]["template_confidence"].get(name) or confidence or self.cfg["options"]["confidence"]
+        client = self.client()
+        started = time.time()
+        best = vision.best_match(name, client, area)
+        found = best if best and best.score >= threshold else None
+        self.dev.find(name, client, area, best, threshold, found, int((time.time() - started) * 1000))
+        return found
 
     def visible(self, name, area=None, confidence=None):
         return self.find(name, area, confidence) is not None
@@ -111,7 +137,34 @@ class Context:
     def ocr(self, region_key):
         if self.dry_run:
             return ""
-        return vision.ocr(self.client(), self.cfg["regions"][region_key])
+        client, fraction = self.client(), self.cfg["regions"][region_key]
+        text = vision.ocr(client, fraction)
+        self.dev.ocr(region_key, client, fraction, text)
+        return text
+
+    def ocr_expect(self, region_key, phrases):
+        """OCR a region that should contain one of phrases. On a miss, read a larger box; if the
+        text is there, use it and log a tighter region suggestion for the auto-tuner."""
+        text = self.ocr(region_key)
+        if self.dry_run or any(p.lower() in text.lower() for p in phrases):
+            return text
+        client, fraction = self.client(), self.cfg["regions"][region_key]
+        grown = vision.grow(fraction)
+        words = vision.ocr_words(client, grown)
+        wanted = {w.lower() for p in phrases for w in p.split() if len(w) >= 3}
+        boxes = [box for word, box in words if word.lower().strip(".,:!") in wanted]
+        if not boxes:
+            self.dev.event("region_miss", region=region_key, fraction=fraction, expected=phrases, text=text)
+            return text
+        x0 = min(b[0] for b in boxes)
+        y0 = min(b[1] for b in boxes)
+        x1 = max(b[0] + b[2] for b in boxes)
+        y1 = max(b[1] + b[3] for b in boxes)
+        suggestion = vision.to_fraction(client, (x0, y0, x1 - x0, y1 - y0), pad=0.15)
+        found_text = " ".join(word for word, _ in words)
+        self.dev.event("region_suggestion", region=region_key, current=fraction, suggestion=suggestion,
+                       expected=phrases, text=found_text)
+        return found_text
 
     # ------------------------------------------------ input
 
@@ -121,6 +174,7 @@ class Context:
 
     def click(self, x, y, button="left", delay=True):
         self.check()
+        self.dev.event("input", action="click", x=x, y=y, button=button)
         if self.dry_run:
             self.log(f"  [dry] click {x},{y} {button}")
         else:
@@ -138,6 +192,7 @@ class Context:
 
     def press(self, key):
         self.check()
+        self.dev.event("input", action="press", key=key)
         if self.dry_run:
             self.log(f"  [dry] press {key}")
         else:
@@ -146,6 +201,7 @@ class Context:
 
     def hold(self, key, ms):
         self.check()
+        self.dev.event("input", action="hold", key=key, ms=ms)
         if self.dry_run:
             self.log(f"  [dry] hold {key} {ms}ms")
         else:
@@ -153,6 +209,7 @@ class Context:
 
     def write(self, text):
         self.check()
+        self.dev.event("input", action="type", text=text)
         if self.dry_run:
             self.log(f"  [dry] type {text!r}")
         else:
@@ -160,9 +217,13 @@ class Context:
 
     def walk(self, route_name):
         """Hold each key in a route for its time. Routes live in settings."""
-        for key, ms in self.cfg["routes"][route_name]:
+        route = self.cfg["routes"][route_name]
+        self.dev.event("walk", route=route_name, keys=route)
+        for key, ms in route:
             self.hold(key, ms)
             self.sleep(150)
+        if not self.dry_run:
+            self.dev.shot(f"after-walk-{route_name}", self.client())
 
     def key(self, name):
         return self.cfg["keys"][name]

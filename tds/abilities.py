@@ -47,6 +47,7 @@ class AbilityLoop:
         # Take the input lock only when free, so a long step is never interrupted mid-click.
         if self.ctx.lock.acquire(timeout=0.5):
             try:
+                self.ctx.dev.event("ability", name=key_name)
                 self.ctx.press(self.ctx.key(key_name))
             finally:
                 self.ctx.lock.release()
@@ -59,6 +60,7 @@ class AbilityLoop:
                     skip = ctx.find("skip.png")
                     if skip and ctx.lock.acquire(timeout=0.5):
                         try:
+                            ctx.dev.event("ability", name="autoskip", score=round(skip.score, 3))
                             ctx.click_match(skip)
                         finally:
                             ctx.lock.release()
@@ -71,4 +73,5 @@ class AbilityLoop:
             except (Stopped, NeedRecovery):
                 return
             except Exception as err:  # a screen read failing must not kill the match
+                ctx.dev.error("ability loop")
                 ctx.log(f"Ability loop error: {err}")

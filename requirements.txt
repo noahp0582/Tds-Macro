@@ -7,3 +7,4 @@ pynput
 requests
 matplotlib
 pytest
+pillow

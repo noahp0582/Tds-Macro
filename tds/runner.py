@@ -16,10 +16,11 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import extras, lobby, recovery, window
+from . import devlog, extras, lobby, recovery, tuner, window
 from .config import STATS_PATH
 from .context import NeedRecovery, Stopped
 from .match import align_camera, next_action, play
+from .video import VideoRecorder
 
 STAT_FIELDS = ["date", "strat", "map", "mode", "result", "seconds"]
 WEBHOOK_HOSTS = {"discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"}
@@ -127,6 +128,7 @@ class Runner:
         self.failures = 0
         self.equipped = None
         self.restarted = False
+        self.video = VideoRecorder(ctx)
 
     @property
     def strat(self):
@@ -136,6 +138,11 @@ class Runner:
         ctx = self.ctx
         ctx.stop_event.clear()
         ctx.owner = threading.current_thread()
+        dev = ctx.dev
+        try:
+            dev.session_info(ctx.cfg, self.strats, ctx.client() if (ctx.dry_run or window.is_running()) else None)
+        except NeedRecovery:
+            dev.session_info(ctx.cfg, self.strats, None)
         watchdog = recovery.Watchdog(ctx).start()
         state = "main_lobby" if (ctx.dry_run or window.is_running()) else "launch"
         ctx.log(f"Starting with {self.strat.title}")
@@ -146,17 +153,51 @@ class Runner:
                     self.failures = 0
                 except NeedRecovery as err:
                     self.failures += 1
+                    ctx.phase_ok = False
+                    dev.event("recovery", reason=str(err), failed_phase=ctx.phase_name, in_a_row=self.failures)
+                    self.shot("recovery")
                     ctx.log(f"Recovery: {err}")
                     if self.failures >= 3:
                         ctx.log("Three recoveries in a row, waiting 60s before trying again")
                         ctx.sleep(60000)
                     state = "launch"
         except Stopped:
+            ctx.phase_ok = False
             ctx.log("Stopped")
+        except Exception:
+            dev.error("runner")
+            raise
         finally:
             watchdog.stop()
+            self.video.stop()
             ctx.phase("idle")
-        ctx.log(f"Done. {self.matches} matches, {self.wins} wins, {self.losses} losses")
+            ctx.log(f"Done. {self.matches} matches, {self.wins} wins, {self.losses} losses")
+            self.finish_session()
+
+    def shot(self, label):
+        if not self.ctx.dry_run:
+            try:
+                self.ctx.dev.shot(label, self.ctx.client())
+            except NeedRecovery:
+                pass
+
+    def finish_session(self):
+        """Close the dev log, then auto-tune and upload if turned on."""
+        ctx = self.ctx
+        session = ctx.dev.close()
+        if session is None:
+            return
+        ctx.log(f"Dev log saved in {session}")
+        dev = ctx.cfg["dev"]
+        if dev.get("auto_tune"):
+            try:
+                tuner.apply_tune(ctx.cfg, session, log=ctx.log)
+            except Exception as err:
+                ctx.log(f"Auto-tune failed: {err}")
+        if dev.get("auto_upload"):
+            error = devlog.upload_session(ctx.cfg, session, log=ctx.log)
+            if error:
+                ctx.log(error)
 
     def step(self, state):
         ctx, strat = self.ctx, self.strat
@@ -167,6 +208,7 @@ class Runner:
             recovery.relaunch(ctx)
             return "main_lobby"
 
+        self.video.start("match" if state == "in_match" else "lobby")
         if state == "main_lobby":
             self.lobby_extras()
             if member:
@@ -234,6 +276,8 @@ class Runner:
         else:
             self.losses += 1
         ctx.log(f"Result: {result} in {seconds // 60}m {seconds % 60}s")
+        ctx.dev.event("result", result=result, seconds=seconds, strat=strat.title, map=strat.map)
+        self.shot(f"result-{result}")
         if ctx.dry_run:
             return
         append_stat({

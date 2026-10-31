@@ -21,13 +21,27 @@ from .context import NeedRecovery
 HARD_MODES = ("hardcore", "voidcore")
 
 
+# Correction search when the E prompt is missing after a route: offsets in ms from where the
+# route ended, x = right (d) minus left (a), y = forward (w) minus back (s).
+CORRECTIONS = [(-150, 0), (150, 0), (0, 150), (0, -150), (-300, 0), (300, 0),
+               (0, 300), (0, -300), (-150, 150), (150, 150), (-150, -150), (150, -150)]
+
+
 def map_changed(ctx):
-    """Green confirmation text after picking a map."""
+    """Green confirmation text after picking a map. On a miss, looks in a larger box and logs
+    where the green actually was (region suggestion for the auto-tuner)."""
+    client, region, color = ctx.client(), ctx.cfg["regions"]["map_changed"], ctx.cfg["map_changed_color"]
     for _ in range(2):
-        if vision.color_present(ctx.client(), ctx.cfg["regions"]["map_changed"], ctx.cfg["map_changed_color"]):
+        if vision.color_present(client, region, color):
             return True
         ctx.sleep(200)
-    return False
+    box = vision.color_bbox(client, vision.grow(region), color)
+    if box is None:
+        ctx.dev.event("region_miss", region="map_changed", fraction=region)
+        return False
+    suggestion = vision.to_fraction(client, box, pad=0.15)
+    ctx.dev.event("region_suggestion", region="map_changed", current=region, suggestion=suggestion)
+    return True
 
 
 def reset_character(ctx):
@@ -44,13 +58,28 @@ def hold_e(ctx, ms=None):
     ctx.hold("e", ms or ctx.cfg["e_hold_ms"])
 
 
-def find_e_prompt(ctx, nudge=None):
-    """Confirm the E prompt shows. Optionally nudge once with a short key hold."""
+def _move(ctx, dx, dy):
+    if dx:
+        ctx.hold("d" if dx > 0 else "a", abs(dx))
+    if dy:
+        ctx.hold("w" if dy > 0 else "s", abs(dy))
+    ctx.sleep(150)
+
+
+def find_e_prompt(ctx, route):
+    """Confirm the E prompt shows after a route. If not, search nearby with short moves and log
+    the correction that worked (the auto-tuner folds repeated corrections into the route)."""
     if ctx.wait_for("e_prompt.png", 1.0, confidence=0.7):
         return True
-    if nudge:
-        ctx.hold(nudge, 300)
-        return ctx.wait_for("e_prompt.png", 1.0, confidence=0.7) is not None
+    x = y = 0
+    for tx, ty in CORRECTIONS:
+        _move(ctx, tx - x, ty - y)
+        x, y = tx, ty
+        if ctx.wait_for("e_prompt.png", 0.6, confidence=0.7):
+            ctx.log(f"E prompt found after correcting {route} by x={x} y={y} ms")
+            ctx.dev.event("route_correction", route=route, keys=ctx.cfg["routes"][route], x=x, y=y, success=True)
+            return True
+    ctx.dev.event("route_correction", route=route, keys=ctx.cfg["routes"][route], x=x, y=y, success=False)
     return False
 
 
@@ -119,7 +148,7 @@ def choose_map_normal(ctx, strat):
     ctx.sleep(7500)
     align_camera(ctx, zoom=True)
     ctx.walk("map_model")
-    if not find_e_prompt(ctx):
+    if not find_e_prompt(ctx, "map_model"):
         raise NeedRecovery("E prompt not found at the map model; check the map_model route")
     hold_e(ctx)
     ctx.sleep(800)
@@ -157,7 +186,7 @@ def choose_map_normal(ctx, strat):
 
     apply_modifiers(ctx, strat)
     ctx.walk("vote_board")
-    if not find_e_prompt(ctx, nudge="a"):
+    if not find_e_prompt(ctx, "vote_board"):
         raise NeedRecovery("E prompt not found at the vote board; check the vote_board route")
     hold_e(ctx, 800)
 
@@ -175,6 +204,8 @@ def choose_map_hardcore(ctx, strat):
             if ctx.dry_run or strat.map.lower() in text.lower():
                 slot = number
                 break
+        if not slot:
+            slot = board_from_larger_read(ctx, strat.map)
         if slot:
             ctx.log(f"{strat.map} found on board {slot}")
             break
@@ -187,8 +218,33 @@ def choose_map_hardcore(ctx, strat):
 
     ctx.walk("hardcore_approach")
     ctx.walk(f"hardcore_slot_{slot}")
+    if not find_e_prompt(ctx, f"hardcore_slot_{slot}"):
+        ctx.log("E prompt not confirmed at the board, pressing E anyway")
     apply_modifiers(ctx, strat)
     hold_e(ctx)
+
+
+def board_from_larger_read(ctx, map_name):
+    """None of the four boards read the map. Read the whole board area once, pick the board whose
+    region center is nearest the map text, and log a region suggestion for it."""
+    client = ctx.client()
+    regions = [ctx.cfg["regions"][f"hardcore_slot_{n}"] for n in range(1, 5)]
+    area = [min(r[0] for r in regions), min(r[1] for r in regions), 0, 0]
+    area[2] = max(r[0] + r[2] for r in regions) - area[0]
+    area[3] = max(r[1] + r[3] for r in regions) - area[1]
+    wanted = {w.lower() for w in map_name.split() if len(w) >= 3}
+    boxes = [box for word, box in vision.ocr_words(client, area) if word.lower().strip(".,:!") in wanted]
+    if not boxes:
+        return 0
+    x0, y0 = min(b[0] for b in boxes), min(b[1] for b in boxes)
+    x1, y1 = max(b[0] + b[2] for b in boxes), max(b[1] + b[3] for b in boxes)
+    found = vision.to_fraction(client, (x0, y0, x1 - x0, y1 - y0))
+    cx = found[0] + found[2] / 2
+    number = min(range(1, 5), key=lambda n: abs(regions[n - 1][0] + regions[n - 1][2] / 2 - cx))
+    suggestion = vision.to_fraction(client, (x0, y0, x1 - x0, y1 - y0), pad=0.15)
+    ctx.dev.event("region_suggestion", region=f"hardcore_slot_{number}", current=regions[number - 1],
+                  suggestion=suggestion, expected=[map_name])
+    return number
 
 
 def select_map_and_ready(ctx, strat, ready):
@@ -218,7 +274,7 @@ def check_map(ctx, strat):
     """Optional: read the map name in the match and compare."""
     if not ctx.cfg["options"]["check_map"] or ctx.dry_run:
         return True
-    name = ctx.ocr("map_name")
+    name = ctx.ocr_expect("map_name", [strat.map])
     if strat.map.lower() in name.lower():
         return True
     ctx.log(f"Map check failed: expected {strat.map}, read {name!r}")

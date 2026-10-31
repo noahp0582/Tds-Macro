@@ -49,7 +49,8 @@ class Watchdog:
         self.ctx = ctx
         self.interval_s = interval_s
         self.done = threading.Event()
-        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.last_rect = None
+        self.thread = threading.Thread(target=self._run, daemon=True, name="watchdog")
 
     def start(self):
         self.thread.start()
@@ -77,9 +78,16 @@ class Watchdog:
                 ctx.request_recovery(f"Phase '{ctx.phase_name}' timed out")
             elif ctx.find("disconnected.png"):
                 ctx.request_recovery("Disconnected")
+            if ctx.dev.enabled:
+                rect = ctx.client()
+                if rect != self.last_rect:
+                    ctx.dev.event("window", rect=rect, previous=self.last_rect)
+                    self.last_rect = rect
+                ctx.dev.heartbeat(rect)
         except NeedRecovery as err:
             ctx.request_recovery(str(err))
         except Exception as err:
+            ctx.dev.error("watchdog")
             ctx.log(f"Watchdog error: {err}")
 
 
