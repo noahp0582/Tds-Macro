@@ -9,3 +9,4 @@ matplotlib
 pytest
 pillow
 sv-ttk
+winocr; sys_platform == "win32"

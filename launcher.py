@@ -30,12 +30,30 @@ SELF_TEST_MODULES = ["cv2", "numpy", "pyautogui", "pydirectinput", "pytesseract"
                      "pynput.keyboard", "pynput.mouse", "PIL.ImageDraw", "matplotlib.backends.backend_tkagg"]
 
 
+def check_text_reading():
+    """Read real text with Windows' built-in reader, so a broken reader fails the exe build."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    from tds import textread
+
+    if textread.backend() != "windows":
+        raise RuntimeError("Windows text reader (winocr) is not bundled in the exe")
+    image = Image.new("RGB", (520, 120), "white")
+    ImageDraw.Draw(image).text((20, 25), "Play Again", fill="black", font=ImageFont.load_default(size=56))
+    words = textread.image_words(image)
+    if textread.find_phrase(words, ["play again"]) is None:
+        raise RuntimeError(f"Windows text reader read {words!r} instead of 'Play Again'")
+    print("text reading ok:", " ".join(t for t, _ in words))
+
+
 def self_test(app):
     """Fail the build if the exe is missing a library that is only imported later, at match time."""
     import importlib
 
     for name in SELF_TEST_MODULES:
         importlib.import_module(name)
+    if sys.platform == "win32":
+        check_text_reading()
     app.open_all()  # a page that fails to build fails the exe build
     app.after(1500, app.destroy)
     app.mainloop()
@@ -52,10 +70,10 @@ def main():
     app = gui.App()
     if "--self-test" in sys.argv:
         return self_test(app)
-    if not tesseract_ok() and gui.messagebox.askyesno(
-            "Tesseract OCR missing",
-            "The macro reads wave numbers and map names with Tesseract OCR, which is not installed.\n\n"
-            "Open the download page now?"):
+    if not app.tesseract and gui.messagebox.askyesno(
+            "Text reading missing",
+            "The macro finds buttons and reads waves by their text. Windows' built-in reader is not available "
+            "here, so it needs Tesseract OCR.\n\nOpen the download page now?"):
         webbrowser.open(TESSERACT_DOWNLOAD)
     app.mainloop()
 

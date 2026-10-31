@@ -19,10 +19,10 @@ def folders(tmp_path, monkeypatch):
 def test_setup_status_counts_missing(folders):
     cfg = config.load("/nonexistent")
     strat = parse("[Settings]\nmap=Crossroads\ndifficulty=Easy\n[Steps]\nSleep(1)\n")
-    (config.TEMPLATES / "play.png").write_bytes(b"x")
+    (config.TEMPLATES / "e_prompt.png").write_bytes(b"x")
     status = gui.setup_status(cfg, strat, tesseract=False)
-    assert "modes/Easy.png" in status["missing"] and "play.png" not in status["missing"]
-    assert len(status["required"]) == len(gui.REQUIRED) + 1
+    assert status["missing"] == ["tower_menu.png"]  # everything with words is found by its text
+    assert status["required"] == gui.REQUIRED
     assert status["routes"] == list(gui.ROUTES) and not status["done"]
     for name in status["required"]:
         (config.TEMPLATES / name).write_bytes(b"x")

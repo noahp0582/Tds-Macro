@@ -9,7 +9,7 @@ It uses mouse clicks, key presses and screenshots only. Automating Roblox breaks
 ## Download the exe (easiest)
 1. Open the repo's **Releases** page on GitHub and download `TDS-Macro-windows.zip` from the newest build.
 2. Unzip it into its own folder, for example `Documents\TDS Macro`. Your settings, strats, templates and logs are saved next to the exe.
-3. Install Tesseract OCR from https://github.com/UB-Mannheim/tesseract/wiki (the macro offers to open this page if it is missing).
+3. Nothing else to install on Windows 10/11: the macro finds buttons by reading their text with Windows' built-in reader. (Only if Setup says text reading is missing, install Tesseract OCR from https://github.com/UB-Mannheim/tesseract/wiki.)
 4. Double-click `TDS Macro.exe`, open **Setup** in the side menu and follow the steps, then go back to **Home**, pick a strat and press **Start**. Windows SmartScreen warns because the exe is not signed: press **More info**, then **Run anyway**.
 
 A new exe is built automatically whenever the code changes (GitHub Actions, `build-exe` workflow). If the app fails to start, the error is saved to `launcher-error.log` next to the exe.
@@ -132,6 +132,9 @@ The scanner blocks: programs or archives renamed as strats, binary data, script 
 **Debug sharing**: Developer tab, "Share debug logs with the developer". After you agree, your latest dev log (no video) is scanned and shared publicly in the community repo's `debug/` folder so problems can be fixed.
 
 **Setting up the community repo (owner, once):** create a public repo named `tds-community-strats` on GitHub, then copy everything inside `community_repo/` into it and push. Optional: add the `BLOCK_TOKEN` secret described in its README.
+
+## How the macro finds things on screen
+Buttons and messages with words (Play, Ready, Restart, Play Again, Skip, Upgrade, Sell, Cannot place here, the victory and defeat text) are found by reading the screen's text, so you do not capture them. Only the E prompt and an open tower panel need a screenshot (Setup step 2). If TDS uses different words than expected, edit them in **All settings, Words to look for**, or capture a screenshot for that button: a screenshot always wins over the words.
 
 ## Tests
 ```

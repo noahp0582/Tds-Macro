@@ -113,10 +113,29 @@ class Context:
         threshold = self.cfg["options"]["template_confidence"].get(name) or confidence or self.cfg["options"]["confidence"]
         client = self.client()
         started = time.time()
+        if not vision.template_exists(name):
+            return self.find_text(name, client, area, started)
         best = vision.best_match(name, client, area)
         found = best if best and best.score >= threshold else None
         self.dev.find(name, client, area, best, threshold, found, int((time.time() - started) * 1000))
         return found
+
+    def find_text(self, name, client, area, started):
+        """No screenshot for this: look for its words on screen instead."""
+        from . import textread
+
+        phrases = textread.phrases_for(name, self.cfg["text_targets"])
+        if not phrases:
+            return None
+        box = vision.region_box(client, area) if area else client
+        words = textread.words_in(box)
+        hit = textread.find_phrase(words, phrases)
+        self.dev.event("find_text", template=name, phrases=phrases, found=hit is not None,
+                       read=" ".join(t for t, _ in words)[:300], search_ms=int((time.time() - started) * 1000))
+        if hit is None:
+            return None
+        x, y, w, h = hit
+        return vision.Match(int(x + w / 2), int(y + h / 2), 1.0, int(w), int(h))
 
     def visible(self, name, area=None, confidence=None):
         return self.find(name, area, confidence) is not None

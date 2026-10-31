@@ -159,9 +159,8 @@ PALETTE = {
               "menu": "#f3f3f3", "menu_on": "#e5e5e5", "accent": "#005fb8"},
 }
 GREEN, YELLOW, GRAY, RED = "#3fb950", "#d29922", "#8b949e", "#f85149"
-REQUIRED = ["play.png", "ready.png", "e_prompt.png", "map_search.png", "victory.png", "defeat.png", "restart.png",
-            "play_again.png", "skip.png", "tower_menu.png", "upgrade_ready.png", "sell.png", "cannot_place.png",
-            "get_more.png", "target_button.png", "disconnected.png"]
+# Everything else is found by its words on screen (tds/textread.py); these two have no text.
+REQUIRED = ["e_prompt.png", "tower_menu.png"]
 PHASES = {
     "idle": "Ready", "launch": "Starting Roblox", "lobby": "In the main lobby", "selecting_mode": "Choosing the mode",
     "lobby_load": "Waiting for the lobby to load", "selecting_map": "Voting for the map",
@@ -212,6 +211,13 @@ def restyle(widget, colors):
         restyle(child, colors)
 
 
+def text_reading_ok():
+    """Windows' built-in reader, or Tesseract (also points it at its default install folder)."""
+    from tds import textread
+
+    return textread.backend() == "windows" or launcher.tesseract_ok()
+
+
 def list_strats():
     """Strat files the Home page offers: strats/ and strats/community/ (never quarantine)."""
     found = sorted(config.STRATS.glob("*.strat")) + sorted((config.STRATS / "community").glob("*.strat"))
@@ -220,7 +226,7 @@ def list_strats():
 
 def setup_status(cfg, strat=None, tesseract=True):
     """What is still missing before a first run. Drives the Home card and the Setup page ticks."""
-    required = list(REQUIRED) + ([f"modes/{strat.difficulty}.png"] if strat and strat.difficulty else [])
+    required = list(REQUIRED)
     missing = [name for name in required if not (config.TEMPLATES / name).exists()]
     routes = [name for name in ROUTES if not cfg["ui"]["routes_ok"].get(name)]
     return {"tesseract": tesseract, "required": required, "missing": missing, "routes": routes,
@@ -436,7 +442,7 @@ class HomePage(ttk.Frame):
         else:
             parts = []
             if not status["tesseract"]:
-                parts.append("install Tesseract")
+                parts.append("set up text reading")
             if status["missing"]:
                 done = len(status["required"]) - len(status["missing"])
                 parts.append(f"take screenshots ({done} of {len(status['required'])} done)")
@@ -691,22 +697,22 @@ class SetupPage(ttk.Frame):
         strat = app.home.current_strat()
         status = setup_status(app.cfg, strat, app.tesseract)
 
-        box = self.step(1, "Install Tesseract OCR", status["tesseract"],
-                        "The macro reads wave numbers and map names with it.")
+        box = self.step(1, "Text reading", status["tesseract"],
+                        "The macro finds buttons and reads waves and map names by their text. Windows 10 and 11 "
+                        "do this by themselves. If this says To do, install Tesseract OCR and press Check again.")
         row = ttk.Frame(box)
         row.pack(anchor="w")
         ttk.Button(row, text="Download", command=lambda: webbrowser.open(launcher.TESSERACT_DOWNLOAD)).pack(side="left")
         ttk.Button(row, text="Check again", command=self.recheck).pack(side="left", padx=8)
 
-        box = self.step(2, "Take screenshots", not status["missing"],
-                        "Open Roblox at the screen where the button shows, press Capture, then drag a box around it.")
+        box = self.step(2, "Take 2 screenshots", not status["missing"],
+                        "Buttons with words are found by their text, so only these two need a picture. Open Roblox "
+                        "where it shows, press Capture, then drag a box around it.")
         names = dict(TEMPLATES)
         for name in status["required"]:
-            what = names.get(name) or f"'{name.split('/')[1][:-4]}' button in the mode list"
-            self.capture_row(box, name, what)
-        if strat and strat.map:
-            self.capture_row(box, f"maps/{strat.map}.png", f"{strat.map} card in the map list (optional)")
-        toggle = ttk.Button(box, text=("Hide" if self.show_optional else "Show") + " optional screenshots",
+            self.capture_row(box, name, names.get(name, name))
+        toggle = ttk.Button(box, text=("Hide" if self.show_optional else "Show") + " optional screenshots "
+                                      "(only if a button is not found by its text)",
                             command=self.toggle_optional)
         toggle.pack(anchor="w", pady=(10, 0))
         if self.show_optional:
@@ -773,7 +779,7 @@ class SetupPage(ttk.Frame):
         drag_box(self.winfo_toplevel(), done)
 
     def recheck(self):
-        self.app.tesseract = launcher.tesseract_ok()
+        self.app.tesseract = text_reading_ok()
         self.app.refresh_pages()
 
     def toggle_optional(self):
@@ -1096,6 +1102,9 @@ class SettingsTab(ttk.Frame):
                      button=("Pick", lambda n=name: self.pick_region(n)))
         self.row(body, ("map_changed_color",), "Map changed color (hex)", cfg["map_changed_color"])
         self.row(body, ("unfocus",), "Unfocus click [x, y]", json.dumps(cfg["unfocus"]))
+        self.section(body, "Words to look for: [\"word\", \"two words\"] (used when there is no screenshot)")
+        for name, value in cfg["text_targets"].items():
+            self.row(body, ("text_targets", name), name, json.dumps(value))
         self.section(body, "Timeouts (seconds)")
         for name, value in cfg["timeouts"].items():
             self.row(body, ("timeouts", name), name, value)
@@ -1151,6 +1160,9 @@ class SettingsTab(ttk.Frame):
         for name, route in cfg["routes"].items():
             if not all(isinstance(s, list) and len(s) == 2 and isinstance(s[1], int) and s[1] >= 0 for s in route):
                 raise ValueError(f'Route {name} must look like [["w", 500], ["a", 300]]')
+        for name, words in cfg["text_targets"].items():
+            if not (isinstance(words, list) and words and all(isinstance(w, str) and w.strip() for w in words)):
+                raise ValueError(f'Words for {name} must look like ["ready"] or ["play again", "replay"]')
         for name, region in cfg["regions"].items():
             if len(region) != 4 or not all(0 <= v <= 1 for v in region):
                 raise ValueError(f"Region {name} needs 4 numbers from 0 to 1")
@@ -1958,7 +1970,7 @@ class App(tk.Tk):
         config.TEMPLATES.mkdir(exist_ok=True)
         self.calls = queue.Queue()
         self.discord = None
-        self.tesseract = launcher.tesseract_ok()
+        self.tesseract = text_reading_ok()
         apply_theme(self, self.cfg["ui"]["theme"])
 
         self.menu = tk.Frame(self, width=200)

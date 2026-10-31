@@ -123,26 +123,17 @@ def find_all(name, client, area=None, confidence=0.8):
 
 
 def ocr(client, fraction):
-    import pytesseract
+    """Text in a region (Windows' built-in reader, or Tesseract)."""
+    from . import textread
 
-    image = grab(region_box(client, fraction)).convert("L")
-    image = image.resize((image.width * 2, image.height * 2))  # small HUD text reads better scaled up
-    return pytesseract.image_to_string(image).strip()
+    return textread.read_text(region_box(client, fraction))
 
 
 def ocr_words(client, fraction):
-    """Words Tesseract reads in a region, each with its screen box: [(text, (x, y, w, h))]."""
-    import pytesseract
+    """Words in a region, each with its screen box: [(text, (x, y, w, h))]."""
+    from . import textread
 
-    box = region_box(client, fraction)
-    image = grab(box).convert("L")
-    image = image.resize((image.width * 2, image.height * 2))
-    data = pytesseract.image_to_data(image, output_type=pytesseract.Output.DICT)
-    words = []
-    for text, x, y, w, h in zip(data["text"], data["left"], data["top"], data["width"], data["height"]):
-        if text.strip():
-            words.append((text.strip(), (box[0] + x / 2, box[1] + y / 2, w / 2, h / 2)))
-    return words
+    return textread.words_in(region_box(client, fraction))
 
 
 def color_bbox(client, fraction, hex_color, tolerance=12):

@@ -27,7 +27,7 @@ jobs:
       - name: Build TDS Macro.exe
         run: >
           pyinstaller --noconfirm --onefile --windowed --name "TDS Macro"
-          --collect-all pydirectinput --collect-submodules pynput --collect-data sv_ttk
+          --collect-all pydirectinput --collect-submodules pynput --collect-data sv_ttk --collect-all winocr --collect-submodules winrt
           --hidden-import matplotlib.backends.backend_tkagg
           launcher.py
       - name: Self-test the exe
