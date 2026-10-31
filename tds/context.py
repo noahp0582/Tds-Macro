@@ -29,6 +29,7 @@ class Context:
         self.phase_name = "idle"
         self.phase_deadline = None
         self.recovery_reason = None
+        self.owner = None  # thread that handles recovery; other threads never consume it
         self._dry_client = (0, 0, 1920, 1080)
 
     # ------------------------------------------------ flow control
@@ -36,7 +37,7 @@ class Context:
     def check(self):
         if self.stop_event.is_set():
             raise Stopped
-        if self.recovery_reason:
+        if self.recovery_reason and threading.current_thread() is (self.owner or threading.current_thread()):
             reason, self.recovery_reason = self.recovery_reason, None
             raise NeedRecovery(reason)
         while self.pause_event.is_set():

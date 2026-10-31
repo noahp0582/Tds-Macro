@@ -130,6 +130,7 @@ def upgrade(ctx, state, tower_id, skip_open=False, count=1, path=0, path_level=0
         tower.path = path
     key = ctx.key("upgrade_bottom") if tower.path == 2 else ctx.key("upgrade")
     for _ in range(count):
+        ctx.phase("playing_step", "step")  # each upgrade may wait up to 5 min for money
         deadline = _deadline()
         while not ctx.dry_run:
             if ctx.visible("max_level.png"):

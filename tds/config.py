@@ -108,7 +108,10 @@ def load(path=SETTINGS_PATH):
     cfg = copy.deepcopy(DEFAULTS)
     path = Path(path)
     if path.exists():
-        _merge(cfg, json.loads(path.read_text()))
+        try:
+            _merge(cfg, json.loads(path.read_text()))
+        except ValueError:
+            path.replace(path.with_suffix(".json.bad"))  # keep the broken file for the user, start from defaults
     return cfg
 
 

@@ -459,8 +459,7 @@ class SettingsTab(ttk.Frame):
         except (ValueError, TypeError) as err:
             messagebox.showerror("Bad setting", str(err))
             return
-        self.app.cfg.clear()
-        self.app.cfg.update(cfg)
+        self.app.cfg.update(cfg)  # no clear(): a running macro shares this dict
         config.save(cfg)
         messagebox.showinfo("Settings", "Saved")
 

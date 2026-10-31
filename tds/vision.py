@@ -1,5 +1,6 @@
 """Screenshots, template search and OCR inside the Roblox client."""
 
+import functools
 import re
 from dataclasses import dataclass
 
@@ -33,29 +34,55 @@ def template_exists(name):
     return (TEMPLATES / name).exists()
 
 
-def find(name, client, area=None, confidence=0.7):
-    """Search templates/<name> in the client (or a fraction area of it). Returns Match or None."""
+@functools.lru_cache(maxsize=128)
+def _read_template(path, mtime):
+    """Grayscale template, cached per file version (a new capture changes mtime)."""
+    import cv2
+
+    return cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+
+
+def _prepare(name, client, area):
+    """(screen gray array, template gray array, screen box) or None if the template is missing/unreadable."""
     import cv2
     import numpy as np
 
     path = TEMPLATES / name
     if not path.exists():
         return None
-    box = region_box(client, area) if area else client
-    screen = cv2.cvtColor(np.array(grab(box)), cv2.COLOR_RGB2GRAY)
-    template = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+    template = _read_template(str(path), path.stat().st_mtime)
     if template is None:
         return None
+    box = region_box(client, area) if area else client
+    screen = cv2.cvtColor(np.array(grab(box)), cv2.COLOR_RGB2GRAY)
+    return screen, template, box
 
+
+def _scaled(template, factor, screen):
+    import cv2
+
+    w, h = int(template.shape[1] * factor), int(template.shape[0] * factor)
+    if w < 4 or h < 4 or w > screen.shape[1] or h > screen.shape[0]:
+        return None
+    return cv2.resize(template, (w, h))
+
+
+def find(name, client, area=None, confidence=0.7):
+    """Search templates/<name> in the client (or a fraction area of it). Returns Match or None."""
+    import cv2
+
+    prepared = _prepare(name, client, area)
+    if prepared is None:
+        return None
+    screen, template, box = prepared
     best = None
     base = client[3] / BASE_HEIGHT
     for factor in (base * 0.9, base, base * 1.1):
-        w, h = int(template.shape[1] * factor), int(template.shape[0] * factor)
-        if w < 4 or h < 4 or w > screen.shape[1] or h > screen.shape[0]:
+        scaled = _scaled(template, factor, screen)
+        if scaled is None:
             continue
-        scaled = cv2.resize(template, (w, h))
-        result = cv2.matchTemplate(screen, scaled, cv2.TM_CCOEFF_NORMED)
-        _, score, _, loc = cv2.minMaxLoc(result)
+        h, w = scaled.shape
+        _, score, _, loc = cv2.minMaxLoc(cv2.matchTemplate(screen, scaled, cv2.TM_CCOEFF_NORMED))
         if best is None or score > best.score:
             best = Match(int(box[0] + loc[0] + w / 2), int(box[1] + loc[1] + h / 2), score)
     return best if best and best.score >= confidence else None
@@ -66,14 +93,13 @@ def find_all(name, client, area=None, confidence=0.8):
     import cv2
     import numpy as np
 
-    path = TEMPLATES / name
-    if not path.exists():
+    prepared = _prepare(name, client, area)
+    if prepared is None:
         return []
-    box = region_box(client, area) if area else client
-    screen = cv2.cvtColor(np.array(grab(box)), cv2.COLOR_RGB2GRAY)
-    template = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
-    factor = client[3] / BASE_HEIGHT
-    template = cv2.resize(template, (max(4, int(template.shape[1] * factor)), max(4, int(template.shape[0] * factor))))
+    screen, template, box = prepared
+    template = _scaled(template, client[3] / BASE_HEIGHT, screen)
+    if template is None:
+        return []
     result = cv2.matchTemplate(screen, template, cv2.TM_CCOEFF_NORMED)
     h, w = template.shape
     matches = []

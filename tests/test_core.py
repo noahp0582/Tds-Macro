@@ -98,3 +98,55 @@ def test_runner_relaunches_without_buttons(monkeypatch):
     ctx.cfg["options"]["use_play_again"] = False
     runner.Runner(ctx, [parse(STRAT)], max_matches=2).run()
     assert sum(line == "Relaunching Roblox" for line in lines) == 1
+
+
+def test_only_owner_thread_consumes_recovery():
+    import threading
+
+    from tds.context import NeedRecovery
+
+    ctx = Context(config.load("/nonexistent"), dry_run=True)
+    ctx.owner = threading.current_thread()
+    ctx.request_recovery("Disconnected")
+    other = threading.Thread(target=ctx.check)
+    other.start()
+    other.join()
+    with pytest.raises(NeedRecovery, match="Disconnected"):
+        ctx.check()
+
+
+def test_watchdog_extends_deadline_while_paused():
+    import time
+
+    ctx = Context(config.load("/nonexistent"), dry_run=True)
+    ctx.phase("step")
+    ctx.phase_deadline = time.time() + 0.05
+    ctx.pause_event.set()
+    dog = recovery.Watchdog(ctx, interval_s=0.05).start()
+    time.sleep(0.3)
+    dog.stop()
+    assert not ctx.phase_expired()
+
+
+def test_corrupt_settings_fall_back_to_defaults(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text('{"keys": {')
+    assert config.load(path)["keys"]["upgrade"] == "e"
+    assert (tmp_path / "settings.json.bad").exists()
+
+
+@pytest.mark.parametrize("url", ["https://canary.discord.com/api/webhooks/1/abc", "https://ptb.discord.com/api/webhooks/1/abc"])
+def test_webhook_accepts_discord_variants(url, monkeypatch):
+    import requests
+
+    sent = []
+    monkeypatch.setattr(requests, "post", lambda *a, **k: sent.append(a) or type("R", (), {"raise_for_status": lambda s: None})())
+    cfg = config.load("/nonexistent")
+    cfg["webhook"]["url"] = url
+    assert runner.send_webhook(cfg, "hi") is None and sent
+
+
+def test_runner_skips_camera_align_after_restart(monkeypatch):
+    ctx, lines = fast_ctx(monkeypatch)
+    runner.Runner(ctx, [parse(STRAT)], max_matches=3).run()
+    assert sum(line == "Aligning camera" for line in lines) == 2  # lobby align + first match only

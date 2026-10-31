@@ -60,7 +60,12 @@ class Watchdog:
 
     def _run(self):
         ctx = self.ctx
+        last = time.time()
         while not self.done.wait(self.interval_s):
+            now = time.time()
+            elapsed, last = now - last, now
+            if ctx.pause_event.is_set() and ctx.phase_deadline is not None:
+                ctx.phase_deadline += elapsed  # paused time does not count toward the timeout
             if ctx.dry_run or ctx.pause_event.is_set() or ctx.recovery_reason:
                 continue
             try:

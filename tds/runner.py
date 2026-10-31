@@ -10,9 +10,11 @@ States:
 
 import csv
 import json
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlparse
 
 from . import extras, lobby, recovery, window
 from .config import STATS_PATH
@@ -20,6 +22,7 @@ from .context import NeedRecovery, Stopped
 from .match import align_camera, next_action, play
 
 STAT_FIELDS = ["date", "strat", "map", "mode", "result", "seconds"]
+WEBHOOK_HOSTS = {"discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"}
 NEXT_STATE = {"restart": "restart", "play_again": "lobby", "relaunch": "launch"}
 
 
@@ -65,8 +68,10 @@ def send_webhook(cfg, text, screenshot=None):
     url = cfg["webhook"]["url"].strip()
     if not url:
         return None
-    if not url.startswith(("https://discord.com/api/webhooks/", "https://discordapp.com/api/webhooks/")):
-        return "Webhook URL must start with https://discord.com/api/webhooks/"
+    parsed = urlparse(url)
+    if (parsed.scheme != "https" or parsed.hostname not in WEBHOOK_HOSTS
+            or not parsed.path.startswith("/api/webhooks/")):
+        return "Webhook URL must look like https://discord.com/api/webhooks/..."
     try:
         files = {"file": ("match.png", screenshot, "image/png")} if screenshot else None
         response = requests.post(url, data={"payload_json": json.dumps({"content": text})}, files=files, timeout=10)
@@ -121,6 +126,7 @@ class Runner:
         self.losses = 0
         self.failures = 0
         self.equipped = None
+        self.restarted = False
 
     @property
     def strat(self):
@@ -129,6 +135,7 @@ class Runner:
     def run(self):
         ctx = self.ctx
         ctx.stop_event.clear()
+        ctx.owner = threading.current_thread()
         watchdog = recovery.Watchdog(ctx).start()
         state = "main_lobby" if (ctx.dry_run or window.is_running()) else "launch"
         ctx.log(f"Starting with {self.strat.title}")
@@ -187,13 +194,16 @@ class Runner:
 
         if state == "restart":
             lobby.wait_for_match(ctx)
+            self.restarted = True
             return "in_match"
 
         # in_match
         if not lobby.check_map(ctx, strat):
             raise NeedRecovery("Wrong map loaded")
         ctx.phase("playing_step", "step")
-        align_camera(ctx, strat)
+        if not self.restarted:
+            align_camera(ctx, strat)  # after Restart the camera keeps its aligned position
+        self.restarted = False
         started = time.time()
         result = play(ctx, strat)
         self.record(strat, result, round(time.time() - started))
