@@ -42,6 +42,17 @@ def client_rect():
     return (origin.x, origin.y, rect.right, rect.bottom)
 
 
+def keep_awake(on):
+    """While a run is going, stop Windows sleeping or turning the screen off (screenshots of an off
+    screen are black). keep_awake(False) gives normal sleep back."""
+    if not IS_WINDOWS:
+        return
+    import ctypes
+
+    continuous, system, display = 0x80000000, 0x00000001, 0x00000002
+    ctypes.windll.kernel32.SetThreadExecutionState(continuous | (system | display if on else 0))
+
+
 def focus():
     if not IS_WINDOWS:
         return

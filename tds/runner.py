@@ -16,13 +16,14 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
-from . import devlog, extras, lobby, recovery, tuner, window
+from . import devlog, extras, lobby, recovery, tuner, vision, window
 from .config import STATS_PATH
 from .context import NeedRecovery, Stopped
 from .match import align_camera, next_action, play
 from .video import VideoRecorder
 
-STAT_FIELDS = ["date", "strat", "map", "mode", "result", "seconds"]
+STAT_FIELDS = ["date", "strat", "map", "mode", "result", "seconds", "coins", "xp"]
+REWARD_AREAS = ("reward_coins", "reward_xp")
 WEBHOOK_HOSTS = {"discord.com", "discordapp.com", "canary.discord.com", "ptb.discord.com"}
 NEXT_STATE = {"restart": "restart", "play_again": "lobby", "relaunch": "launch"}
 
@@ -32,6 +33,17 @@ NEXT_STATE = {"restart": "restart", "play_again": "lobby", "relaunch": "launch"}
 def append_stat(row, path=STATS_PATH):
     path = Path(path)
     new_file = not path.exists()
+    if not new_file:
+        with path.open(newline="") as f:
+            header = next(csv.reader(f), [])
+        if header != STAT_FIELDS:  # older stats.csv: rewrite it with the new columns, keeping every row
+            rows = read_stats(path)
+            temp = path.with_suffix(".tmp")
+            with temp.open("w", newline="") as f:
+                writer = csv.DictWriter(f, fieldnames=STAT_FIELDS)
+                writer.writeheader()
+                writer.writerows({k: r.get(k, "") for k in STAT_FIELDS} for r in rows)
+            temp.replace(path)
     with path.open("a", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=STAT_FIELDS)
         if new_file:
@@ -51,12 +63,22 @@ def summarize(rows):
     games = len(rows)
     wins = sum(1 for r in rows if r["result"] == "win")
     seconds = [float(r["seconds"]) for r in rows if r.get("seconds")]
+
+    def per_hour(key):
+        read = [r for r in rows if r.get(key) and r.get("seconds")]
+        played = sum(float(r["seconds"]) for r in read)
+        return sum(int(r[key]) for r in read) * 3600 / played if played else 0.0
+
     return {
         "games": games,
         "wins": wins,
         "losses": games - wins,
         "win_rate": wins / games if games else 0.0,
         "avg_time": sum(seconds) / len(seconds) if seconds else 0.0,
+        "coins": sum(int(r["coins"]) for r in rows if r.get("coins")),
+        "xp": sum(int(r["xp"]) for r in rows if r.get("xp")),
+        "coins_per_hour": per_hour("coins"),
+        "xp_per_hour": per_hour("xp"),
     }
 
 
@@ -129,6 +151,8 @@ class Runner:
         self.equipped = None
         self.restarted = False
         self.video = VideoRecorder(ctx)
+        self.coins = self.xp = 0
+        self.started = time.time()
 
     @property
     def strat(self):
@@ -146,6 +170,8 @@ class Runner:
         watchdog = recovery.Watchdog(ctx).start()
         state = "main_lobby" if (ctx.dry_run or window.is_running()) else "launch"
         ctx.log(f"Starting with {self.strat.title}")
+        self.started = time.time()
+        window.keep_awake(True)
         try:
             while not (self.max_matches and self.matches >= self.max_matches):
                 try:
@@ -168,6 +194,7 @@ class Runner:
             dev.error("runner")
             raise
         finally:
+            window.keep_awake(False)
             watchdog.stop()
             self.video.stop()
             ctx.phase("idle")
@@ -268,6 +295,31 @@ class Runner:
             if extras.equip_towers(ctx, towers):
                 self.equipped = towers
 
+    def rewards_on(self):
+        return any(self.ctx.cfg["ui"]["regions_set"].get(area) for area in REWARD_AREAS)
+
+    def read_rewards(self):
+        """Coins and XP from the end screen, or None where the area is not set or unreadable.
+        Waits for the numbers to finish counting up, reads twice and keeps the higher value."""
+        ctx = self.ctx
+        if ctx.dry_run or not self.rewards_on():
+            return None, None
+        ctx.sleep(1500)
+        values = []
+        for area in REWARD_AREAS:
+            if not ctx.cfg["ui"]["regions_set"].get(area):
+                values.append(None)
+                continue
+            reads = [vision.parse_number(ctx.ocr(area)) for _ in range(2)]
+            reads = [r for r in reads if r is not None]
+            values.append(max(reads) if reads else None)
+        return tuple(values)
+
+    def rates(self):
+        """(coins per hour, XP per hour) since Start."""
+        hours = max(time.time() - self.started, 1) / 3600
+        return self.coins / hours, self.xp / hours
+
     def record(self, strat, result, seconds):
         ctx = self.ctx
         self.matches += 1
@@ -280,6 +332,9 @@ class Runner:
         self.shot(f"result-{result}")
         if ctx.dry_run:
             return
+        coins, xp = self.read_rewards()
+        self.coins += coins or 0
+        self.xp += xp or 0
         append_stat({
             "date": datetime.now().isoformat(timespec="seconds"),
             "strat": strat.title,
@@ -287,12 +342,18 @@ class Runner:
             "mode": strat.difficulty,
             "result": result,
             "seconds": seconds,
+            "coins": "" if coins is None else coins,
+            "xp": "" if xp is None else xp,
         })
         text = (
             f"**{result.upper()}** on {strat.map} ({strat.difficulty}) with {strat.title}\n"
             f"Time {seconds // 60}m {seconds % 60}s\n"
             f"Session: {self.wins} wins, {self.losses} losses"
         )
+        if coins is not None or xp is not None:
+            per_coins, per_xp = self.rates()
+            text += (f"\nEarned: +{coins or 0:,} coins, +{xp or 0:,} XP"
+                     f"\nPer hour: {per_coins:,.0f} coins, {per_xp:,.0f} XP")
         shot = None
         if ctx.cfg["webhook"]["screenshot"]:
             from .vision import screenshot_png

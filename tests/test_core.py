@@ -181,3 +181,86 @@ def test_runner_skips_camera_align_after_restart(monkeypatch):
     ctx, lines = fast_ctx(monkeypatch)
     runner.Runner(ctx, [parse(STRAT)], max_matches=3).run()
     assert sum(line == "Aligning camera" for line in lines) == 2  # lobby align + first match only
+
+
+# ---------------------------------------------------------------- keep awake
+
+def test_keep_awake_on_during_run_and_off_after(monkeypatch):
+    import ctypes
+    import types
+
+    from tds import window
+
+    calls = []
+    fake = types.SimpleNamespace(kernel32=types.SimpleNamespace(SetThreadExecutionState=calls.append))
+    monkeypatch.setattr(window, "IS_WINDOWS", True)
+    monkeypatch.setattr(ctypes, "windll", fake, raising=False)
+    ctx, _ = fast_ctx(monkeypatch)
+    runner.Runner(ctx, [parse(STRAT)], max_matches=1).run()
+    assert calls == [0x80000003, 0x80000000]
+
+    calls.clear()
+
+    def broken(self, state):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(runner.Runner, "step", broken)
+    with pytest.raises(RuntimeError):
+        runner.Runner(ctx, [parse(STRAT)], max_matches=1).run()
+    assert calls == [0x80000003, 0x80000000]  # sleep allowed again even after a crash
+
+
+# ---------------------------------------------------------------- rewards
+
+def test_read_rewards_takes_the_higher_read(monkeypatch):
+    ctx = Context(config.load("/nonexistent"), log=lambda _: None)
+    ctx.cfg["ui"]["regions_set"] = {"reward_coins": True, "reward_xp": True}
+    reads = {"reward_coins": iter(["+400", "+420"]), "reward_xp": iter(["junk", "180 XP"])}
+    monkeypatch.setattr(ctx, "ocr", lambda key: next(reads[key]))
+    monkeypatch.setattr(ctx, "sleep", lambda ms: None)
+    run = runner.Runner(ctx, [parse(STRAT)])
+    assert run.read_rewards() == (420, 180)
+
+
+def test_read_rewards_off_until_areas_are_set(monkeypatch):
+    ctx = Context(config.load("/nonexistent"), log=lambda _: None)
+    monkeypatch.setattr(ctx, "ocr", lambda key: pytest.fail("should not read"))
+    assert runner.Runner(ctx, [parse(STRAT)]).read_rewards() == (None, None)
+
+
+def test_stats_with_rewards_and_old_header_upgrade(tmp_path):
+    path = tmp_path / "stats.csv"
+    path.write_text("date,strat,map,mode,result,seconds\n2026-01-01,A,X,Easy,win,600\n")
+    runner.append_stat({"strat": "A", "result": "win", "seconds": 1200, "coins": 400, "xp": 100}, path)
+    rows = runner.read_stats(path)
+    assert len(rows) == 2 and rows[0]["seconds"] == "600" and rows[1]["coins"] == "400"
+    summary = runner.summarize(rows)
+    assert summary["coins"] == 400 and summary["xp"] == 100
+    assert summary["coins_per_hour"] == pytest.approx(1200)  # only matches with a coin read count
+
+
+def test_runner_rates(monkeypatch):
+    ctx, _ = fast_ctx(monkeypatch)
+    run = runner.Runner(ctx, [parse(STRAT)])
+    run.coins, run.xp = 500, 250
+    run.started = run.started - 1800  # half an hour in
+    assert run.rates() == (pytest.approx(1000, rel=0.01), pytest.approx(500, rel=0.01))
+
+
+def test_record_saves_rewards_and_reports_them(monkeypatch, tmp_path):
+    ctx = Context(config.load("/nonexistent"), log=lambda _: None)
+    ctx.cfg["ui"]["regions_set"] = {"reward_coins": True, "reward_xp": True}
+    ctx.cfg["webhook"]["screenshot"] = False
+    monkeypatch.setattr(ctx, "ocr", lambda key: {"reward_coins": "+420", "reward_xp": "180"}[key])
+    monkeypatch.setattr(ctx, "sleep", lambda ms: None)
+    monkeypatch.setattr(ctx, "client", lambda: (0, 0, 1920, 1080))
+    monkeypatch.setattr(runner, "STATS_PATH", tmp_path / "stats.csv")
+    monkeypatch.setattr(runner.append_stat, "__defaults__", (tmp_path / "stats.csv",))
+    sent = []
+    monkeypatch.setattr(runner, "send_webhook", lambda cfg, text, shot=None: sent.append(text))
+    run = runner.Runner(ctx, [parse(STRAT)])
+    run.record(parse(STRAT), "win", 600)
+    rows = runner.read_stats(tmp_path / "stats.csv")
+    assert rows[0]["coins"] == "420" and rows[0]["xp"] == "180"
+    assert (run.coins, run.xp) == (420, 180)
+    assert "+420 coins, +180 XP" in sent[0]

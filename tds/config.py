@@ -76,6 +76,8 @@ DEFAULTS = {
         "map_name": [0.35, 0.0, 0.3, 0.08],
         "money": [0.0, 0.85, 0.2, 0.08],
         "target_text": [0.6, 0.45, 0.3, 0.1],
+        "reward_coins": [0.35, 0.45, 0.3, 0.06],  # end screen; only read once set in Setup
+        "reward_xp": [0.35, 0.52, 0.3, 0.06],
         "hardcore_slot_1": [0.0, 0.0, 0.3307, 0.6],
         "hardcore_slot_2": [0.3307, 0.0, 0.1729, 0.6],
         "hardcore_slot_3": [0.5036, 0.0, 0.1729, 0.6],

@@ -170,7 +170,9 @@ PHASES = {
 }
 ROUTES = {"map_model": "From the lobby spawn to the map selection model (the E prompt should show)",
           "vote_board": "From the map model to the vote board (the E prompt should show)"}
-REGIONS = {"map_name": "Map name at the top of the screen during a match",
+REGIONS = {"reward_coins": "Coins earned, on the end screen (for coins per hour)",
+           "reward_xp": "XP earned, on the end screen (for XP per hour)",
+           "map_name": "Map name at the top of the screen during a match",
            "target_text": "Target text in an open tower panel (First, Strongest...)",
            "hardcore_slot_1": "Hardcore board 1 (map name)", "hardcore_slot_2": "Hardcore board 2 (map name)",
            "hardcore_slot_3": "Hardcore board 3 (map name)", "hardcore_slot_4": "Hardcore board 4 (map name)"}
@@ -518,7 +520,11 @@ class HomePage(ttk.Frame):
                 self.pause_button.configure(text="Pause", state="disabled")
                 self.dot.configure(foreground=RED if self.crashed else GRAY)
                 self.status.configure(text="Stopped with an error (see details)" if self.crashed else "Ready")
-            self.counts.configure(text=f"Matches {r.matches}  ·  Wins {r.wins}  ·  Losses {r.losses}")
+            text = f"Matches {r.matches}  ·  Wins {r.wins}  ·  Losses {r.losses}"
+            if r.rewards_on() and r.matches:
+                coins, xp = r.rates()
+                text += f"  ·  {coins:,.0f} coins/h  ·  {xp:,.0f} XP/h"
+            self.counts.configure(text=text)
         self.after(300, self.tick)
 
     # ------------------------------------------------ toggles and log
@@ -1727,9 +1733,10 @@ class StatsTab(ttk.Frame):
         self.totals = ttk.Label(top)
         self.totals.pack(side="right")
 
-        self.figure = Figure(figsize=(8, 5), tight_layout=True)
-        self.win_axis = self.figure.add_subplot(2, 1, 1)
-        self.time_axis = self.figure.add_subplot(2, 1, 2)
+        self.figure = Figure(figsize=(8, 6.5), tight_layout=True)
+        self.win_axis = self.figure.add_subplot(3, 1, 1)
+        self.time_axis = self.figure.add_subplot(3, 1, 2)
+        self.coin_axis = self.figure.add_subplot(3, 1, 3)
         self.canvas = FigureCanvasTkAgg(self.figure, master=self)
         self.canvas.get_tk_widget().pack(fill="both", expand=True, pady=8)
         self.refresh()
@@ -1742,7 +1749,9 @@ class StatsTab(ttk.Frame):
         summary = runner.summarize(rows)
         minutes, seconds = divmod(round(summary["avg_time"]), 60)
         self.totals.configure(text=(f"Games {summary['games']}  Wins {summary['wins']}  Losses {summary['losses']}  "
-                                    f"Win rate {summary['win_rate']:.0%}  Avg {minutes}m {seconds}s"))
+                                    f"Win rate {summary['win_rate']:.0%}  Avg {minutes}m {seconds}s  "
+                                    f"Coins {summary['coins']:,} ({summary['coins_per_hour']:,.0f}/h)  "
+                                    f"XP {summary['xp']:,} ({summary['xp_per_hour']:,.0f}/h)"))
         names = sorted({r["strat"] for r in rows})
         self.win_axis.clear()
         self.win_axis.bar(names, [runner.summarize([r for r in rows if r["strat"] == n])["win_rate"] * 100 for n in names])
@@ -1755,6 +1764,14 @@ class StatsTab(ttk.Frame):
         self.time_axis.set_xlabel("Game (last 50)")
         self.time_axis.set_ylabel("Minutes")
         self.time_axis.set_title("Match time")
+        self.coin_axis.clear()
+        self.coin_axis.plot(range(1, len(recent) + 1), [int(r.get("coins") or 0) for r in recent], marker="o",
+                            label="Coins")
+        self.coin_axis.plot(range(1, len(recent) + 1), [int(r.get("xp") or 0) for r in recent], marker="o",
+                            label="XP")
+        self.coin_axis.set_xlabel("Game (last 50)")
+        self.coin_axis.set_title("Earned per match")
+        self.coin_axis.legend(loc="upper left")
         self.canvas.draw_idle()
 
 
