@@ -32,8 +32,10 @@ jobs:
           launcher.py
       - name: Self-test the exe
         shell: pwsh
+        timeout-minutes: 5
         run: |
           $p = Start-Process -FilePath "dist\TDS Macro.exe" -ArgumentList "--self-test" -PassThru -Wait
+          if (Test-Path "dist\self-test.log") { Get-Content "dist\self-test.log" }
           if (Test-Path "dist\launcher-error.log") { Get-Content "dist\launcher-error.log" }
           if ($p.ExitCode -ne 0) { throw "exe self-test failed with exit code $($p.ExitCode)" }
       - name: Package

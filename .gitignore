@@ -14,3 +14,4 @@ build/
 dist/
 *.spec
 launcher-error.log
+self-test.log

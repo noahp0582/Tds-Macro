@@ -30,6 +30,14 @@ SELF_TEST_MODULES = ["cv2", "numpy", "pyautogui", "pydirectinput", "pytesseract"
                      "pynput.keyboard", "pynput.mouse", "PIL.ImageDraw", "matplotlib.backends.backend_tkagg"]
 
 
+def self_test_log(line):
+    """The windowed exe has no console: the build prints this file instead."""
+    from tds.config import ROOT
+
+    with (ROOT / "self-test.log").open("a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
 def check_text_reading():
     """Read real text with Windows' built-in reader, so a broken reader fails the exe build."""
     from PIL import Image, ImageDraw, ImageFont
@@ -43,21 +51,32 @@ def check_text_reading():
     words = textread.image_words(image)
     if textread.find_phrase(words, ["play again"]) is None:
         raise RuntimeError(f"Windows text reader read {words!r} instead of 'Play Again'")
-    print("text reading ok:", " ".join(t for t, _ in words))
+    self_test_log("text reading ok: " + " ".join(t for t, _ in words))
 
 
 def self_test(app):
     """Fail the build if the exe is missing a library that is only imported later, at match time."""
     import importlib
+    import os
+    import threading
 
+    def give_up():
+        self_test_log("self-test timed out after 120 s")
+        os._exit(2)
+
+    threading.Timer(120, give_up).start()  # never hang a build
     for name in SELF_TEST_MODULES:
         importlib.import_module(name)
+    self_test_log("modules ok")
     if sys.platform == "win32":
         check_text_reading()
     app.open_all()  # a page that fails to build fails the exe build
+    self_test_log("pages ok")
     app.after(1500, app.destroy)
     app.mainloop()
+    self_test_log("self-test ok")
     print("self-test ok")
+    os._exit(0)  # the give-up timer must not keep the process alive
 
 
 def main():
@@ -86,6 +105,8 @@ if __name__ == "__main__":
 
         log = ROOT / "launcher-error.log"
         log.write_text(traceback.format_exc(), encoding="utf-8")
+        if "--self-test" in sys.argv:
+            sys.exit(1)  # no dialog on a build machine: nobody can close it
         try:
             from tkinter import messagebox
 
