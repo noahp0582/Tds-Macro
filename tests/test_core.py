@@ -264,3 +264,51 @@ def test_record_saves_rewards_and_reports_them(monkeypatch, tmp_path):
     assert rows[0]["coins"] == "420" and rows[0]["xp"] == "180"
     assert (run.coins, run.xp) == (420, 180)
     assert "+420 coins, +180 XP" in sent[0]
+
+
+# ---------------------------------------------------------------- runner events and switching
+
+def test_runner_events(monkeypatch):
+    ctx, _ = fast_ctx(monkeypatch)
+    events = []
+    run = runner.Runner(ctx, [parse(STRAT)], max_matches=2)
+    run.listeners.append(lambda kind, data: events.append((kind, data)))
+    run.run()
+    kinds = [kind for kind, _ in events]
+    assert kinds == ["result", "result", "run_end"]
+    assert events[-1][1]["matches"] == 2 and events[0][1]["result"] == "win"
+
+
+def test_runner_crash_event(monkeypatch):
+    ctx, _ = fast_ctx(monkeypatch)
+    events = []
+    run = runner.Runner(ctx, [parse(STRAT)], max_matches=1)
+    run.listeners.append(lambda kind, data: events.append(kind))
+
+    def broken(self, state):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(runner.Runner, "step", broken)
+    with pytest.raises(RuntimeError):
+        run.run()
+    assert events == ["crash", "run_end"]
+
+
+def test_listener_errors_never_stop_the_run(monkeypatch):
+    ctx, _ = fast_ctx(monkeypatch)
+    run = runner.Runner(ctx, [parse(STRAT)], max_matches=1)
+    run.listeners.append(lambda kind, data: 1 / 0)
+    run.run()
+    assert run.matches == 1
+
+
+def test_switch_strat_applies_after_the_match(monkeypatch):
+    ctx, lines = fast_ctx(monkeypatch)
+    other = parse(STRAT.replace("Crossroads", "Grass Isle"))
+    run = runner.Runner(ctx, [parse(STRAT)], max_matches=2)
+    run.listeners.append(lambda kind, data: run.switch_strat(other) if kind == "result" and run.matches == 1 else None)
+    run.run()
+    assert [line for line in lines if line.startswith("Selecting map")] == [
+        "Selecting map: Crossroads", "Selecting map: Grass Isle"]
+    assert "Play Again" in lines and not any("Restarting" in line for line in lines)
+    assert run.strat is other

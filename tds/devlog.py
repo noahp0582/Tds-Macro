@@ -63,6 +63,8 @@ def sanitize(cfg):
     clean = copy.deepcopy(cfg)
     clean.get("dev", {})["token"] = "<removed>" if cfg.get("dev", {}).get("token") else ""
     clean.get("webhook", {})["url"] = "<removed>" if cfg.get("webhook", {}).get("url") else ""
+    if "discord" in clean:
+        clean["discord"]["token"] = "<removed>" if cfg["discord"].get("token") else ""
     return clean
 
 

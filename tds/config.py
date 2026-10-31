@@ -119,6 +119,8 @@ DEFAULTS = {
         "block_token": "",  # fine-grained, only "Block another user" (for real account blocks)
         "trusted_ids": [],  # uploader IDs whose images skip the image scan
     },
+    "discord": {"enabled": False, "token": "", "channel_id": "", "user_id": "", "prefix": "!",
+                "summary_time": "08:00"},
     "ui": {"theme": "dark", "advanced": False, "routes_ok": {}, "regions_set": {}},
 }
 

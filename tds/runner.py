@@ -153,6 +153,19 @@ class Runner:
         self.video = VideoRecorder(ctx)
         self.coins = self.xp = 0
         self.started = time.time()
+        self.listeners = []   # called as listener(kind, data) for result, recovery, crash, run_end
+        self.pending = None   # strat to switch to after the current match (Discord !switch)
+
+    def emit(self, kind, **data):
+        for listener in list(self.listeners):
+            try:
+                listener(kind, data)
+            except Exception as err:  # a broken listener must never stop farming
+                self.ctx.log(f"Event listener error: {err}")
+
+    def switch_strat(self, strat):
+        """Use this strat from the next match on. The current match is never interrupted."""
+        self.pending = strat
 
     @property
     def strat(self):
@@ -183,6 +196,7 @@ class Runner:
                     dev.event("recovery", reason=str(err), failed_phase=ctx.phase_name, in_a_row=self.failures)
                     self.shot("recovery")
                     ctx.log(f"Recovery: {err}")
+                    self.emit("recovery", reason=str(err), in_a_row=self.failures)
                     if self.failures >= 3:
                         ctx.log("Three recoveries in a row, waiting 60s before trying again")
                         ctx.sleep(60000)
@@ -190,8 +204,9 @@ class Runner:
         except Stopped:
             ctx.phase_ok = False
             ctx.log("Stopped")
-        except Exception:
+        except Exception as err:
             dev.error("runner")
+            self.emit("crash", error=repr(err))
             raise
         finally:
             window.keep_awake(False)
@@ -199,6 +214,8 @@ class Runner:
             self.video.stop()
             ctx.phase("idle")
             ctx.log(f"Done. {self.matches} matches, {self.wins} wins, {self.losses} losses")
+            self.emit("run_end", matches=self.matches, wins=self.wins, losses=self.losses, coins=self.coins,
+                      xp=self.xp, seconds=round(time.time() - self.started))
             self.finish_session()
 
     def shot(self, label):
@@ -275,11 +292,18 @@ class Runner:
             align_camera(ctx, strat)  # after Restart the camera keeps its aligned position
         started = time.time()
         result = play(ctx, strat)
-        self.record(strat, result, round(time.time() - started))
+        seconds = round(time.time() - started)
+        coins, xp = self.record(strat, result, seconds)
+        self.emit("result", result=result, seconds=seconds, strat=strat.title, coins=coins, xp=xp)
 
-        next_index = (self.index + 1) % len(self.strats) if self.rotation else self.index
         if self.max_matches and self.matches >= self.max_matches:
             return "done"
+        pending, self.pending = self.pending, None
+        if pending is not None:
+            self.strats, self.index, self.rotation = [pending], 0, False
+            ctx.log(f"Switching to {pending.title}")
+            return NEXT_STATE[next_action(ctx, same_strat=False)]
+        next_index = (self.index + 1) % len(self.strats) if self.rotation else self.index
         action = next_action(ctx, same_strat=next_index == self.index)
         if next_index != self.index:
             self.index = next_index
@@ -331,7 +355,7 @@ class Runner:
         ctx.dev.event("result", result=result, seconds=seconds, strat=strat.title, map=strat.map)
         self.shot(f"result-{result}")
         if ctx.dry_run:
-            return
+            return None, None
         coins, xp = self.read_rewards()
         self.coins += coins or 0
         self.xp += xp or 0
@@ -362,3 +386,4 @@ class Runner:
         error = send_webhook(ctx.cfg, text, shot)
         if error:
             ctx.log(error)
+        return coins, xp

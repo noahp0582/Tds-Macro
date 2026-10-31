@@ -102,6 +102,18 @@ Developer tab. Turn it on, and each session records what the macro saw and did i
 
 Privacy: everything is limited to the Roblox window, but your username, chat and other players can appear. Keep the repo private. The token and webhook URL are removed from uploads.
 
+## Phone control (Discord)
+Settings, **Phone control (Discord)**. Follow the 4 steps shown there to create a free Discord bot, paste the bot token, the channel ID and your user ID, press **Test**, then **Save**.
+
+Send these in that channel from your phone (only your user ID is obeyed):
+- `!status`: what the macro is doing, matches, wins, losses, coins/h, XP/h
+- `!screenshot`: a picture of the Roblox window
+- `!start`, `!pause`, `!resume`, `!stop`
+- `!strats` then `!switch 2` (or `!switch name`): pick a strat; while running it switches after the current match
+- `!help`
+
+You get pinged when it needs you (3 relaunches in a row or a crash, with a screenshot), a summary when a run ends, and a morning summary every day at the time you set. The bot token stays on your PC and is removed from dev logs.
+
 ## Community strats
 Community tab. Strats live in the public repo [noahp0582/tds-community-strats](https://github.com/noahp0582/tds-community-strats).
 - **Refresh** lists uploads with their map, mode, author, uploader ID, rating and comment count.

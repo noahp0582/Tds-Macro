@@ -447,24 +447,39 @@ class HomePage(ttk.Frame):
     def toggle(self):
         self.stop() if self.running() else self.start()
 
-    def start(self):
+    def start(self, interactive=True):
+        """Start a run. From the phone (interactive=False) there are no dialogs: returns the reason
+        it cannot start, or None when started."""
+        def problem(title, text):
+            if interactive:
+                messagebox.showinfo(title, text)
+            return text
+
+        if self.running():
+            return problem("Already running", "Already running.")
         paths = [self.selected()]
         if self.rotation.get() and self.selected(self.strat2):
             paths.append(self.selected(self.strat2))
         if not paths[0]:
-            messagebox.showinfo("Pick a strat", "Pick a strat first, or add one with 'Add strat file...'.")
-            return
+            return problem("Pick a strat", "Pick a strat first, or add one with 'Add strat file...'.")
         try:
             strats = [S.load(p) for p in paths]
             recovery.launch_link(self.app.cfg["roblox"]["vip_link"])
         except (OSError, S.StratError, ValueError) as err:
-            messagebox.showerror("Cannot start", str(err))
-            return
-        if not all(scan_ok(p) for p in paths):
-            return
+            return problem("Cannot start", str(err))
+        if interactive:
+            if not all(scan_ok(p) for p in paths):
+                return "Not started"
+        else:
+            for path in paths:
+                report, _ = scanner.scan_file(path)
+                if report.level == scanner.DANGER:
+                    return "Blocked by the safety scan:\n" + report.text()
         dry = self.dry_run.get()
         self.ctx = Context(self.app.cfg, log=self.app.log, dry_run=dry, dev=devlog.DevLog(self.app.cfg, capture=not dry))
         self.runner = runner.Runner(self.ctx, strats, len(strats) > 1, self.matches.get())
+        if self.app.discord:
+            self.runner.listeners.append(self.app.discord.on_event)
         try:
             self.hotkeys = runner.start_hotkeys(self.ctx)
         except Exception as err:
@@ -474,6 +489,34 @@ class HomePage(ttk.Frame):
         self.worker.start()
         self.start_button.configure(text="■  Stop", style="Stop.TButton")
         self.pause_button.configure(state="normal")
+        return None
+
+    def remote_switch(self, index):
+        """Phone !switch: select a strat now, or after the current match when running."""
+        paths = list_strats()
+        if not 0 <= index < len(paths):
+            return "That strat is gone. Send !strats for the current list."
+        report, _ = scanner.scan_file(paths[index])
+        if report.level == scanner.DANGER:
+            return "Blocked by the safety scan:\n" + report.text()
+        try:
+            strat = S.load(paths[index])
+        except (OSError, S.StratError) as err:
+            return f"Cannot read that strat: {err}"
+        self.refresh()
+        self.strat.set(self.title_of(paths[index]))
+        self.show_info()
+        if self.running():
+            self.runner.switch_strat(strat)
+            return f"Switching to {strat.title} after this match."
+        return f"Selected {strat.title}. Send !start to begin."
+
+    def set_paused(self, paused):
+        if not self.running():
+            return "Not running."
+        if paused != self.ctx.pause_event.is_set():
+            self.pause()
+        return "Paused." if paused else "Resumed."
 
     def run_worker(self):
         try:
@@ -550,6 +593,63 @@ class HomePage(ttk.Frame):
         self.log_box.insert("end", line + "\n")
         self.log_box.see("end")
         self.log_box.configure(state="disabled")
+
+
+# ---------------------------------------------------------------- Discord bridge
+
+class GuiBridge:
+    """What the Discord bot may do. Every GUI touch runs on the tkinter thread via call_wait."""
+
+    def __init__(self, app):
+        self.app = app
+
+    def status(self):
+        home = self.app.home
+        return self.app.call_wait(lambda: {"text": home.status.cget("text"), "counts": home.counts.cget("text"),
+                                           "running": home.running()}) or {"text": "The app is busy", "counts": "",
+                                                                           "running": False}
+
+    def screenshot(self):
+        import io
+
+        from tds import window
+
+        rect = window.client_rect()
+        if not rect:
+            return None
+        buffer = io.BytesIO()
+        vision.grab(rect).save(buffer, format="PNG")
+        return buffer.getvalue()
+
+    def start(self):
+        return self.app.call_wait(lambda: self.app.home.start(interactive=False) or "Started.") or "The app is busy."
+
+    def pause(self):
+        return self.app.call_wait(lambda: self.app.home.set_paused(True)) or "The app is busy."
+
+    def resume(self):
+        return self.app.call_wait(lambda: self.app.home.set_paused(False)) or "The app is busy."
+
+    def stop(self):
+        def stop():
+            if not self.app.home.running():
+                return "Not running."
+            self.app.home.stop()
+            return "Stopping."
+        return self.app.call_wait(stop) or "The app is busy."
+
+    def list_strats(self):
+        found = []
+        for path in list_strats():
+            try:
+                strat = S.load(path)
+                found.append((strat.title, strat.map, strat.difficulty))
+            except (OSError, S.StratError):
+                found.append((path.stem + " (broken file)", "", ""))
+        return found
+
+    def switch(self, index):
+        return self.app.call_wait(lambda: self.app.home.remote_switch(index)) or "The app is busy."
 
 
 # ---------------------------------------------------------------- Setup page
@@ -746,6 +846,29 @@ class SettingsPage(ttk.Frame):
         ttk.Entry(row, textvariable=self.members).pack(side="left", fill="x", expand=True)
 
         box = card(body)
+        ttk.Label(box, text="Phone control (Discord)", style="Heading.TLabel").pack(anchor="w", pady=(0, 6))
+        discord = cfg["discord"]
+        self.discord_on = tk.BooleanVar(value=discord["enabled"])
+        ttk.Checkbutton(box, text="Control the macro and get alerts from Discord", variable=self.discord_on).pack(anchor="w")
+        grid = ttk.Frame(box)
+        grid.pack(fill="x", pady=(6, 0))
+        self.discord_fields = {}
+        for i, (key, label) in enumerate((("token", "Bot token"), ("channel_id", "Channel ID"),
+                                          ("user_id", "Your user ID"), ("summary_time", "Morning summary at"))):
+            ttk.Label(grid, text=label).grid(row=i, column=0, sticky="w", pady=3)
+            var = tk.StringVar(value=discord[key])
+            ttk.Entry(grid, textvariable=var, show="•" if key == "token" else "", width=40 if key != "summary_time" else 8
+                      ).grid(row=i, column=1, sticky="w", padx=12)
+            self.discord_fields[key] = var
+        ttk.Button(box, text="Test", command=self.test_discord).pack(anchor="w", pady=(8, 4))
+        ttk.Label(box, style="Muted.TLabel", wraplength=640, justify="left", text=(
+            "How to set it up: 1) discord.com/developers, New Application, Bot, Reset Token, copy it here. "
+            "2) On the same page turn on Message Content Intent. 3) OAuth2, URL Generator, tick 'bot' and the "
+            "permissions View Channel, Send Messages, Attach Files, Read Message History, open the link and add "
+            "the bot to your server. 4) In Discord, Settings, Advanced, turn on Developer Mode, then right-click "
+            "the channel and your name to copy their IDs. Send !help in the channel.")).pack(anchor="w")
+
+        box = card(body)
         self.advanced = tk.BooleanVar(value=cfg["ui"]["advanced"])
         ttk.Checkbutton(box, text="Show advanced pages (Developer, Moderation, Stats, All settings)",
                         variable=self.advanced).pack(anchor="w")
@@ -771,11 +894,44 @@ class SettingsPage(ttk.Frame):
         cfg["roblox"]["vip_link"] = vip
         cfg["webhook"] = {"url": self.webhook.get().strip(), "screenshot": self.shot.get()}
         cfg["party"] = {"enabled": self.party.get(), "role": self.role.get(), "members": self.members.get()}
+        discord = self.discord_settings()
+        if isinstance(discord, str):
+            messagebox.showerror("Phone control", discord)
+            return
+        cfg["discord"].update(discord)
         cfg["ui"]["theme"] = self.theme.get()
         cfg["ui"]["advanced"] = self.advanced.get()
         config.save(cfg)
         self.app.build_menu()
+        self.app.restart_discord()
         messagebox.showinfo("Settings", "Saved")
+
+    def discord_settings(self):
+        """Form values for phone control, or an error message."""
+        from tds import discordbot
+
+        values = {key: var.get().strip() for key, var in self.discord_fields.items()}
+        values["enabled"] = self.discord_on.get()
+        for key, label in (("channel_id", "Channel ID"), ("user_id", "Your user ID")):
+            if values[key] and not values[key].isdigit():
+                return f"{label} is a number. In Discord, turn on Developer Mode and use Copy ID."
+        try:
+            discordbot.parse_time(values["summary_time"] or "08:00")
+        except ValueError:
+            return "Morning summary time must look like 08:00."
+        if values["enabled"] and not (values["token"] and values["channel_id"] and values["user_id"]):
+            return "Fill in the bot token, channel ID and your user ID, or untick phone control."
+        return values
+
+    def test_discord(self):
+        from tds import discordbot
+
+        values = self.discord_settings()
+        if isinstance(values, str):
+            messagebox.showerror("Phone control", values)
+            return
+        error = discordbot.test_connection({"discord": values})
+        (messagebox.showerror if error else messagebox.showinfo)("Phone control", error or "Connected. Check your Discord channel.")
 
     def test_webhook(self):
         cfg = json.loads(json.dumps(self.app.cfg))
@@ -1791,6 +1947,7 @@ class App(tk.Tk):
         config.STRATS.mkdir(exist_ok=True)
         config.TEMPLATES.mkdir(exist_ok=True)
         self.calls = queue.Queue()
+        self.discord = None
         self.tesseract = launcher.tesseract_ok()
         apply_theme(self, self.cfg["ui"]["theme"])
 
@@ -1806,6 +1963,7 @@ class App(tk.Tk):
         self.home = self.page_for("Home")  # built first: the log goes here
         self.build_menu()
         self.show("Home")
+        self.restart_discord()
         self.after(100, self.drain)
         if config.LOAD_WARNING:
             self.after(200, lambda: messagebox.showwarning("Settings reset", config.LOAD_WARNING))
@@ -1921,6 +2079,36 @@ class App(tk.Tk):
     def call(self, fn):
         """Run fn on the tkinter thread. Safe from any thread."""
         self.calls.put(fn)
+
+    def call_wait(self, fn, timeout=10):
+        """Run fn on the tkinter thread and wait for its result (None on timeout or error)."""
+        box, done = [None], threading.Event()
+
+        def run():
+            try:
+                box[0] = fn()
+            except Exception as err:
+                self.home.append(f"Phone command failed: {err!r}")
+            finally:
+                done.set()
+
+        self.calls.put(run)
+        done.wait(timeout)
+        return box[0]
+
+    def restart_discord(self):
+        """(Re)start phone control from the current settings."""
+        if self.discord:
+            self.discord.stop()
+            self.discord = None
+        settings = self.cfg["discord"]
+        if settings["enabled"] and settings["token"] and settings["channel_id"] and settings["user_id"]:
+            from tds import discordbot
+
+            try:
+                self.discord = discordbot.DiscordBot(GuiBridge(self), self.cfg, log=self.log).start()
+            except ValueError as err:
+                self.log(f"Discord: {err}")
 
     def log(self, line):
         self.call(lambda: self.home.append(line))
