@@ -1,5 +1,7 @@
 pyautogui
+pydirectinput
 opencv-python
+numpy
 pytesseract
 pynput
 requests

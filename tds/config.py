@@ -1,0 +1,116 @@
+"""settings.json with defaults. Missing keys always fall back to DEFAULTS."""
+
+import copy
+import json
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SETTINGS_PATH = ROOT / "settings.json"
+TEMPLATES = ROOT / "templates"
+STRATS = ROOT / "strats"
+STATS_PATH = ROOT / "stats.csv"
+
+TDS_PLACE_ID = 3260590327
+
+DEFAULTS = {
+    # In-game TDS keybinds
+    "keys": {
+        "upgrade": "e",
+        "upgrade_bottom": "z",
+        "sell": "x",
+        "cancel": "q",
+        "chain": "c",
+        "beat": "b",
+        "caravan": "j",
+        "van": "n",
+        "raise_dead": "v",
+        "hologram": "k",
+        "reposition": "l",
+        "zoom_out": "o",
+    },
+    # Macro hotkeys (pynput names)
+    "hotkeys": {"stop": "f8", "pause": "f7"},
+    # Recording hotkeys (pynput GlobalHotKeys format)
+    "record_keys": {
+        "place": "f",
+        "upgrade": "<ctrl>+u",
+        "sell": "<ctrl>+x",
+        "targets": "<ctrl>+g",
+        "dj": "<ctrl>+d",
+        "delete": "<ctrl>+b",
+        "autoskip": "<ctrl>+k",
+        "stop": "<f8>",
+    },
+    "options": {
+        "use_restart": True,
+        "use_play_again": True,
+        "check_map": True,
+        "rotation": False,
+        "auto_equip": False,
+        "collect_rewards": False,
+        "upgrade_delay_ms": 200,
+        "action_delay_ms": 250,
+        "confidence": 0.7,
+        "dry_run": False,
+    },
+    # Walk routes: list of [key, milliseconds]. Tune these in Settings if the lobby changes.
+    "routes": {
+        "map_model": [["s", 1900], ["a", 1800]],
+        "vote_board": [["d", 1800], ["s", 1680], ["d", 1500]],
+        "hardcore_forward": [["w", 3550]],
+        "hardcore_approach": [["w", 400]],
+        "hardcore_slot_1": [["a", 1400]],
+        "hardcore_slot_2": [["a", 500]],
+        "hardcore_slot_3": [["d", 500]],
+        "hardcore_slot_4": [["d", 1400]],
+    },
+    "e_hold_ms": 1000,
+    # Screen regions as fractions of the Roblox client: [x, y, width, height]
+    "regions": {
+        "message": [0.2, 0.18, 0.5, 0.12],
+        "map_changed": [0.2, 0.24, 0.5, 0.06],
+        "map_name": [0.35, 0.0, 0.3, 0.08],
+        "money": [0.0, 0.85, 0.2, 0.08],
+        "target_text": [0.6, 0.45, 0.3, 0.1],
+        "hardcore_slot_1": [0.0, 0.0, 0.3307, 0.6],
+        "hardcore_slot_2": [0.3307, 0.0, 0.1729, 0.6],
+        "hardcore_slot_3": [0.5036, 0.0, 0.1729, 0.6],
+        "hardcore_slot_4": [0.6765, 0.0, 0.3235, 0.6],
+    },
+    "map_changed_color": "00EC00",
+    "unfocus": [0.5, 0.12],
+    # Seconds per phase before the watchdog relaunches Roblox
+    "timeouts": {
+        "launch": 120,
+        "lobby": 90,
+        "lobby_load": 90,
+        "selecting_map": 420,
+        "match_start": 180,
+        "step": 600,
+        "match_end": 1800,
+    },
+    "roblox": {"vip_link": "", "launch_wait_s": 25},
+    "webhook": {"url": "", "screenshot": True},
+    "party": {"enabled": False, "role": "Host", "members": ""},
+}
+
+
+def _merge(base, saved):
+    for key, value in saved.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _merge(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
+def load(path=SETTINGS_PATH):
+    cfg = copy.deepcopy(DEFAULTS)
+    path = Path(path)
+    if path.exists():
+        _merge(cfg, json.loads(path.read_text()))
+    return cfg
+
+
+def save(cfg, path=SETTINGS_PATH):
+    Path(path).write_text(json.dumps(cfg, indent=2))
