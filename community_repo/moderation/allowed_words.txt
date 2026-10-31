@@ -1,0 +1,1 @@
+# Words or phrases that must never be blocked (one per line). Rejected suggestions land here too.

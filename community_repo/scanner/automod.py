@@ -17,11 +17,15 @@ from urllib.parse import quote
 
 sys.path.insert(0, os.path.dirname(__file__))
 import scan  # noqa: E402
+import wordfilter  # noqa: E402
 
 API = "https://api.github.com"
 BOT = "auto-mod"
 DEFAULT_RULES = {"auto_merge": "trusted", "trusted_ids": [], "max_prs_per_day": 5, "hide_after_reports": 3,
-                 "ban_after_danger": 2, "min_account_age_days": 7, "max_comment_length": 2000}
+                 "ban_after_danger": 2, "min_account_age_days": 7, "max_comment_length": 2000,
+                 **wordfilter.DEFAULT_RULES}
+GOOD_AFTER_DAYS = 7
+MAX_PHRASES = 5000
 LINK = scan.LINK
 
 
@@ -64,9 +68,89 @@ class AutoMod:
         self.owner = owner
         text, _ = repo.read("moderation/rules.json", "{}")
         self.rules = {**DEFAULT_RULES, **json.loads(text or "{}")}
-        words, _ = repo.read("moderation/blocked_words.txt", "")
-        self.blocked_words = [w.strip().lower() for w in words.splitlines() if w.strip() and not w.startswith("#")]
         self.actions = []
+        self.warnings = []
+        self.allowed = wordfilter.parse_list(repo.read("moderation/allowed_words.txt", "")[0])
+        self.local_words = wordfilter.parse_list(repo.read("moderation/blocked_words.txt", "")[0])
+        self.remote_words = self.fetch_remote_words()
+        self.learned, self.learned_sha = repo.read("moderation/blocked_words_learned.txt", "")
+        self.compile()
+
+    def fetch_remote_words(self):
+        """Maintained profanity list (LDNOOBW, CC BY 4.0). On failure the local lists still apply."""
+        try:
+            response = self.repo.http.request("GET", wordfilter.LDNOOBW_URL, timeout=10)
+            if response.status_code == 200:
+                return wordfilter.parse_list(response.content.decode("utf-8", "replace"))
+            self.warnings.append(f"profanity list download failed: HTTP {response.status_code}")
+        except Exception as err:  # network trouble must never stop moderation
+            self.warnings.append(f"profanity list download failed: {err}")
+        return []
+
+    def compile(self):
+        words = self.local_words + self.remote_words + wordfilter.parse_list(self.learned)
+        self.filter = wordfilter.compile_filter(words, self.allowed)
+
+    # ------------------------------------------------ learning
+
+    def load_learning(self):
+        text, sha = self.repo.read("moderation/learning.json", "{}")
+        data = json.loads(text or "{}")
+        data.setdefault("phrases", {})
+        data.setdefault("daily", {})
+        return data, sha
+
+    def save_learning(self, data, sha, message):
+        if len(data["phrases"]) > MAX_PHRASES:  # keep the file small: drop the weakest evidence first
+            ranked = sorted(data["phrases"].items(), key=lambda kv: (kv[1]["bad"], len(kv[1]["users"])), reverse=True)
+            data["phrases"] = dict(ranked[:MAX_PHRASES])
+        self.repo.write("moderation/learning.json", json.dumps(data, indent=1, sort_keys=True), message, sha)
+
+    def learn_bad(self, texts_by_user):
+        """Count removed comments [(text, user)], then auto-block phrases with enough evidence."""
+        if not self.rules["learn"] or not texts_by_user:
+            return
+        data, sha = self.load_learning()
+        for text, user in texts_by_user:
+            wordfilter.record_bad(data["phrases"], text, user, self.filter, self.allowed)
+        self.apply_learning(data)
+        self.save_learning(data, sha, "auto-mod learning")
+
+    def apply_learning(self, data):
+        today = time.strftime("%Y-%m-%d")
+        learned = wordfilter.parse_list(self.learned)
+        room = self.rules["learn_max_per_day"] - data["daily"].get(today, 0)
+        known = set(learned) | set(self.allowed) | set(self.local_words)
+        ready = [(p, e) for p, e, level in wordfilter.classify(data["phrases"], self.rules, known) if level == "block"]
+        new = ready[:max(0, room)]
+        if not new:
+            return
+        self.learned = self.learned.rstrip("\n") + "\n" + "\n".join(p for p, _ in new) + "\n"
+        self.repo.write("moderation/blocked_words_learned.txt", self.learned, "auto-mod learned words", self.learned_sha)
+        self.learned_sha = self.repo.read("moderation/blocked_words_learned.txt", "")[1]
+        data["daily"] = {today: data["daily"].get(today, 0) + len(new)}
+        for phrase, entry in new:
+            data["phrases"].pop(phrase, None)
+            self.log("learn", phrase, f"{entry['bad']} removed comments from {len(entry['users'])} users, 0 kept")
+        self.compile()
+
+    def recount_good(self):
+        """Good examples: comments still up after 7 days on strat issues (reports excluded)."""
+        if not self.rules["learn"]:
+            return
+        cutoff = time.time() - GOOD_AFTER_DAYS * 86400
+        kept = []
+        for issue in self.repo.json("GET", "/issues", params={"labels": "strat", "state": "all", "per_page": 100}) or []:
+            for c in self.repo.json("GET", f"/issues/{issue['number']}/comments", params={"per_page": 100}) or []:
+                created = datetime.fromisoformat(c["created_at"].replace("Z", "+00:00")).timestamp()
+                body = c.get("body") or ""
+                if created < cutoff and not body.strip().lower().startswith("report:"):
+                    kept.append(body)
+        data, sha = self.load_learning()
+        if data["phrases"]:
+            wordfilter.recount_good(data["phrases"], kept)
+            self.apply_learning(data)
+            self.save_learning(data, sha, "auto-mod learning (good examples)")
 
     # ------------------------------------------------ shared state
 
@@ -196,15 +280,18 @@ class AutoMod:
         data, _ = self.banned()
         if login in data["users"]:
             self.repo.call("DELETE", f"/issues/comments/{comment['id']}")
-            return self.log("delete comment", f"#{issue['number']}", f"{login} is banned")
-        lower = body.lower()
+            self.log("delete comment", f"#{issue['number']}", f"{login} is banned")
+            return self.learn_bad([(body, login)])
         reason = ("contains a link" if LINK.search(body) else
-                  "contains a blocked word" if any(w in lower for w in self.blocked_words) else
+                  "contains a blocked word" if self.filter and self.filter.search(body) else
                   "too long" if len(body) > self.rules["max_comment_length"] else None)
         if reason:
             self.repo.call("DELETE", f"/issues/comments/{comment['id']}")
             self.comment(issue["number"], f"@{login}'s comment was removed automatically: {reason}.")
-            return self.log("delete comment", f"#{issue['number']}", f"{login}: {reason}")
+            self.log("delete comment", f"#{issue['number']}", f"{login}: {reason}")
+            if reason != "too long":  # long comments are often honest write-ups, not scams
+                self.learn_bad([(body, login)])
+            return
         if body.strip().lower().startswith("report:"):
             labels = {label["name"] for label in issue.get("labels", [])}
             if "reported" not in labels:
@@ -218,6 +305,13 @@ class AutoMod:
         if len(reporters) >= self.rules["hide_after_reports"] and "hidden" not in labels:
             self.repo.json("POST", f"/issues/{issue['number']}/labels", json={"labels": ["hidden"]})
             self.log("hide", issue["title"], f"{len(reporters)} different users reported it")
+            reasons = " ".join((c.get("body") or "").lower() for c in comments if (c.get("body") or "").strip().lower().startswith("report:"))
+            if "spam" in reasons or "malware" in reasons:
+                meta, _ = self.repo.read(f"community/{issue['title']}/meta.json", "{}")
+                uploader = json.loads(meta or "{}").get("github_user")
+                # Only the uploader's own comments: others on a scam upload are usually warnings.
+                self.learn_bad([(c.get("body") or "", uploader) for c in comments
+                                if uploader and c["user"]["login"] == uploader])
 
     def handle_issue(self, issue):
         login = issue["user"]["login"]
@@ -242,6 +336,7 @@ class AutoMod:
         for issue in self.repo.json("GET", "/issues", params={"labels": "reported", "state": "open", "per_page": 100}) or []:
             self.count_reports(issue)
         self.pending_blocks()
+        self.recount_good()
 
 
 def run(event_name, payload, repo_name, token, block_token="", http=None):
@@ -256,6 +351,8 @@ def run(event_name, payload, repo_name, token, block_token="", http=None):
         mod.handle_issue(payload["issue"])
     else:  # schedule, workflow_dispatch
         mod.sweep()
+    for warning in mod.warnings:
+        print(f"warning: {warning}")
     return mod.actions
 
 

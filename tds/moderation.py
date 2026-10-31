@@ -9,7 +9,7 @@ import json
 import time
 from urllib.parse import quote
 
-from . import scanner
+from . import scanner, wordfilter
 from .community import API, banned
 
 DEFAULT_RULES = {
@@ -20,6 +20,7 @@ DEFAULT_RULES = {
     "ban_after_danger": 2,
     "min_account_age_days": 7,
     "max_comment_length": 2000,
+    **wordfilter.DEFAULT_RULES,
 }
 
 
@@ -129,9 +130,74 @@ def unhide(api, issue_number, moderator):
     log_action(api, moderator, "unhide", f"issue #{issue_number}")
 
 
-def delete_comment(api, comment_id, moderator, reason=""):
-    api.call("DELETE", f"/issues/comments/{comment_id}")
-    log_action(api, moderator, "delete comment", str(comment_id), reason)
+def delete_comment(api, comment, moderator, reason=""):
+    """Delete a comment and count it as a bad example for auto-learn."""
+    api.call("DELETE", f"/issues/comments/{comment['id']}")
+    data, sha = _learning(api)
+    allowed = wordfilter.parse_list(_read_text(api, "moderation/allowed_words.txt", "")[0])
+    wordfilter.record_bad(data["phrases"], comment.get("body") or "", comment.get("user"), None, allowed)
+    _save_learning(api, data, sha, "learning: moderator deleted a comment")
+    log_action(api, moderator, "delete comment", str(comment["id"]), reason)
+
+
+# ---------------------------------------------------------------- learned words
+
+def _learning(api):
+    data, sha = api.read_json_file("moderation/learning.json", {})
+    data.setdefault("phrases", {})
+    data.setdefault("daily", {})
+    return data, sha
+
+
+def _save_learning(api, data, sha, message):
+    api.write_file("moderation/learning.json", json.dumps(data, indent=1, sort_keys=True).encode(), message, sha)
+
+
+def _append_line(api, path, line, message):
+    text, sha = _read_text(api, path, "")
+    if line not in wordfilter.parse_list(text):
+        api.write_file(path, (text.rstrip("\n") + "\n" + line + "\n").encode(), message, sha)
+
+
+def _remove_line(api, path, line, message):
+    text, sha = _read_text(api, path, "")
+    lines = text.splitlines()
+    kept = [entry for entry in lines if entry.strip().lower() != line]
+    if len(kept) != len(lines):
+        api.write_file(path, ("\n".join(kept) + "\n").encode(), message, sha)
+
+
+def learned_words(api):
+    """{'suggested': [(phrase, entry, level)], 'blocked': [(phrase, entry)]} for the Moderation tab."""
+    data, _ = _learning(api)
+    learned = wordfilter.parse_list(_read_text(api, "moderation/blocked_words_learned.txt", "")[0])
+    known = (set(learned) | set(wordfilter.parse_list(_read_text(api, "moderation/allowed_words.txt", "")[0]))
+             | set(wordfilter.parse_list(_read_text(api, "moderation/blocked_words.txt", "")[0])))
+    return {"suggested": wordfilter.classify(data["phrases"], get_rules(api), known),
+            "blocked": [(p, data["phrases"].get(p, {})) for p in learned]}
+
+
+def accept_word(api, phrase, moderator):
+    phrase = phrase.strip().lower()
+    _append_line(api, "moderation/blocked_words.txt", phrase, f"Block {phrase}")
+    data, sha = _learning(api)
+    wordfilter.forget(data["phrases"], phrase)
+    _save_learning(api, data, sha, f"learning: accepted {phrase}")
+    log_action(api, moderator, "accept learned word", phrase)
+
+
+def reject_word(api, phrase, moderator):
+    """Never block this phrase: allow-list it and drop it from the learned list and the counts."""
+    phrase = phrase.strip().lower()
+    _append_line(api, "moderation/allowed_words.txt", phrase, f"Allow {phrase}")
+    _remove_line(api, "moderation/blocked_words_learned.txt", phrase, f"Unlearn {phrase}")
+    data, sha = _learning(api)
+    wordfilter.forget(data["phrases"], phrase)
+    _save_learning(api, data, sha, f"learning: rejected {phrase}")
+    log_action(api, moderator, "reject learned word", phrase)
+
+
+undo_learned = reject_word
 
 
 def lock_issue(api, issue_number, moderator):

@@ -1087,12 +1087,26 @@ class ModerationTab(ttk.Frame):
 
         ttk.Label(self, text="Reported uploads", font=("", 10, "bold")).pack(anchor="w", pady=(8, 0))
         self.reported = tk.Listbox(self, height=5)
+        self.reported.bind("<<ListboxSelect>>", lambda _: self.load_comments())
         self.reported.pack(fill="x")
         r_buttons = ttk.Frame(self)
         r_buttons.pack(fill="x")
         ttk.Button(r_buttons, text="Remove upload", command=self.remove).pack(side="left", padx=2)
         ttk.Button(r_buttons, text="Unhide", command=self.unhide).pack(side="left", padx=2)
         ttk.Button(r_buttons, text="Lock comments", command=self.lock).pack(side="left", padx=2)
+        self.issue_comments = []
+        self.comment_list = tk.Listbox(self, height=4)
+        self.comment_list.pack(fill="x")
+        ttk.Button(self, text="Delete comment (teaches auto-mod)", command=self.delete_comment).pack(anchor="w")
+
+        ttk.Label(self, text="Learned words (auto-mod)", font=("", 10, "bold")).pack(anchor="w", pady=(8, 0))
+        self.words = []
+        self.word_list = tk.Listbox(self, height=5)
+        self.word_list.pack(fill="x")
+        w_buttons = ttk.Frame(self)
+        w_buttons.pack(fill="x")
+        ttk.Button(w_buttons, text="Accept (block)", command=self.accept_word).pack(side="left", padx=2)
+        ttk.Button(w_buttons, text="Reject / Undo (allow)", command=self.reject_word).pack(side="left", padx=2)
 
         bans = ttk.Frame(self)
         bans.pack(fill="x", pady=(8, 0))
@@ -1147,13 +1161,21 @@ class ModerationTab(ttk.Frame):
             if not moderation.can_moderate(api):
                 return None
             blocked = moderation.apply_pending_blocks(api, block_token)
-            return (moderation.review_queue(api, trusted), moderation.reports(api), moderation.get_rules(api), blocked)
+            return (moderation.review_queue(api, trusted), moderation.reports(api), moderation.get_rules(api), blocked,
+                    moderation.learned_words(api))
 
         def done(result):
             if result is None:
                 self.status.configure(text="No moderation access: the community token needs push access on the repo.")
                 return
-            self.queue, self.reports, rules, blocked = result
+            self.queue, self.reports, rules, blocked, learned = result
+            self.words = ([(p, e, "suggested" if level == "suggest" else "waiting for daily limit")
+                           for p, e, level in learned["suggested"]]
+                          + [(p, e, "auto-blocked") for p, e in learned["blocked"]])
+            self.word_list.delete(0, "end")
+            for phrase, entry, status in self.words:
+                self.word_list.insert("end", f"{phrase}  [{status}]  removed {entry.get('bad', '?')}, "
+                                             f"kept {entry.get('good', '?')}, users {len(entry.get('users', []))}")
             self.status.configure(text=f"{len(self.queue)} pull requests, {len(self.reports)} reported"
                                        + (f", blocked {', '.join(blocked)}" if blocked else ""))
             self.prs.delete(0, "end")
@@ -1225,6 +1247,38 @@ class ModerationTab(ttk.Frame):
         if value:
             self.background(lambda: moderation.unban(self.api(), kind, value, self.moderator(), self.block_token.get().strip()),
                             lambda found: messagebox.showinfo("Unban", f"Unbanned {value}" if found else f"{value} was not banned"))
+
+    def load_comments(self):
+        issue = self.chosen(self.reported, self.reports)
+        if not issue:
+            return
+        api = self.api()
+
+        def done(comments):
+            self.issue_comments = comments or []
+            self.comment_list.delete(0, "end")
+            for c in self.issue_comments:
+                self.comment_list.insert("end", f"{c['user']['login']}: {(c['body'] or '')[:120]}")
+        self.background(lambda: api.json("GET", f"/issues/{issue['number']}/comments", params={"per_page": 100}), done)
+
+    def delete_comment(self):
+        selection = self.comment_list.curselection()
+        if not selection:
+            return
+        c = self.issue_comments[selection[0]]
+        comment = {"id": c["id"], "body": c["body"], "user": c["user"]["login"]}
+        self.background(lambda: moderation.delete_comment(self.api(), comment, self.moderator(), "moderator"),
+                        lambda _: self.load_comments())
+
+    def accept_word(self):
+        word = self.chosen(self.word_list, self.words)
+        if word:
+            self.background(lambda: moderation.accept_word(self.api(), word[0], self.moderator()), lambda _: self.refresh())
+
+    def reject_word(self):
+        word = self.chosen(self.word_list, self.words)
+        if word:
+            self.background(lambda: moderation.reject_word(self.api(), word[0], self.moderator()), lambda _: self.refresh())
 
     def save_rules(self):
         try:

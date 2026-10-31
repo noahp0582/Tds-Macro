@@ -29,6 +29,7 @@ class FakeGitHub:
         self.blocks = set()
         self.calls = []
         self.users_age = users_age or {}
+        self.remote_words = None  # LDNOOBW list text, None = download fails
         self.next_id = 1
 
     # helpers for tests
@@ -61,6 +62,10 @@ class FakeGitHub:
         self.calls.append((method, url, json))
         parsed = urlparse(url)
         path = unquote(parsed.path)
+        if "LDNOOBW" in url:
+            if self.remote_words is None:
+                return Response(503, content=b"unavailable")
+            return Response(200, content=self.remote_words.encode())
         if parsed.netloc == "raw.githubusercontent.com":
             file_path = path.split("/main/", 1)[1]
             if file_path in self.files:

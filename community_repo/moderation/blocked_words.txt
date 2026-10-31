@@ -1,1 +1,81 @@
-# One word or phrase per line. Comments containing any of them are deleted by auto-mod.
+# Blocked words and phrases for comments. One entry per line, matched as whole words.
+# Auto-mod also uses the maintained profanity list from LDNOOBW and moderation/blocked_words_learned.txt.
+# Put words that cause false hits in moderation/allowed_words.txt.
+
+# Free currency scams
+free robux
+robux generator
+robux giveaway
+free premium
+free gamepass
+free gamepasses
+claim your robux
+claim free robux
+double your robux
+free gems
+free coins
+free crates
+free skins
+free limiteds
+robux hack
+
+# Account theft
+roblosecurity
+.roblosecurity
+cookie logger
+cookie grabber
+token grabber
+token logger
+beam you
+beamed
+send me your cookie
+send your cookie
+send your password
+send me your password
+give me your password
+account checker
+login here
+verify your account
+your account will be deleted
+
+# "Run this" malware lures
+run this script
+paste this in console
+paste in console
+javascript:
+bookmarklet
+download this exe
+disable your antivirus
+turn off defender
+turn off your antivirus
+injector
+free executor
+keyless executor
+
+# Trading and selling (against Roblox rules, common scam)
+selling accounts
+selling account
+buy account
+account for sale
+cheap robux
+robux for sale
+rbx trade
+middleman
+
+# Off-site lures
+dm me on discord
+add me on discord
+join my discord
+nitro free
+free nitro
+steam gift
+gift card
+free gift card
+
+# Spam
+sub4sub
+follow for follow
+f4f
+check my profile
+check my bio
+click my profile

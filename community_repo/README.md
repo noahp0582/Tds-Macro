@@ -14,6 +14,13 @@ Strats shared by players of the TDS Macro. Download and upload them from the mac
 3. **automod** closes dangerous pull requests, enforces a daily upload limit, hides uploads reported by several people, bans uploaders whose uploads keep failing, and removes comments with links or blocked words. Settings: `moderation/rules.json`. Every action is in `moderation/log.md`.
 4. A moderator reviews anything automod did not merge.
 
+## Comment filter
+- `moderation/blocked_words.txt`: scam, account-theft and spam phrases (edit freely, whole words only).
+- Profanity comes from the maintained [LDNOOBW list](https://github.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words) (English, CC BY 4.0), downloaded on each run.
+- `moderation/blocked_words_learned.txt`: phrases auto-mod learned from removed comments (5+ removed comments from 3+ users, none kept; max 10 a day).
+- `moderation/allowed_words.txt`: never blocked. Tower, map and mode names are always allowed.
+- `moderation/learning.json`: phrase counts only, no comment text.
+
 ## Layout
 - `community/<uploader id>/<name>/`: the strat, `meta.json` (with a SHA-256 of every file), optional `templates/`
 - `debug/<uploader id>/`: dev logs people chose to share publicly so the developer can fix problems

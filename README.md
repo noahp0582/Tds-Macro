@@ -107,7 +107,7 @@ The scanner blocks: programs or archives renamed as strats, binary data, script 
 
 **Moderation tab** (needs push access on the community repo): review queue with scan results, approve/merge or reject, reported uploads, remove, unhide, lock comments, ban or unban uploader IDs and GitHub users, edit the auto-mod rules. Bans can also block the GitHub account for real with a fine-grained token that only has "Block another user".
 
-**Auto-mod** runs on GitHub (see the community repo's README): closes dangerous pull requests, auto-merges clean ones from trusted IDs, limits uploads per day, hides uploads reported by 3 people, bans repeat offenders, and deletes comments with links or blocked words. Everything is logged in `moderation/log.md`.
+**Auto-mod** runs on GitHub (see the community repo's README): closes dangerous pull requests, auto-merges clean ones from trusted IDs, limits uploads per day, hides uploads reported by 3 people, bans repeat offenders, and deletes comments with links or blocked words. Everything is logged in `moderation/log.md`. The comment filter starts with a generated list of Roblox scam and account-theft phrases plus a maintained profanity list, matches whole words only, and **learns** new spam phrases from comments that get removed. Strong evidence blocks a phrase automatically (logged, max 10 a day); weaker evidence shows up in the Moderation tab's "Learned words" panel for you to Accept or Reject. Deleting a comment in the Moderation tab teaches it too.
 
 **Debug sharing**: Developer tab, "Share debug logs with the developer". After you agree, your latest dev log (no video) is scanned and shared publicly in the community repo's `debug/` folder so problems can be fixed.
 
