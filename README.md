@@ -94,6 +94,25 @@ Developer tab. Turn it on, and each session records what the macro saw and did i
 
 Privacy: everything is limited to the Roblox window, but your username, chat and other players can appear. Keep the repo private. The token and webhook URL are removed from uploads.
 
+## Community strats
+Community tab. Strats live in the public repo [noahp0582/tds-community-strats](https://github.com/noahp0582/tds-community-strats).
+- **Refresh** lists uploads with their map, mode, author, uploader ID, rating and comment count.
+- **Download** checks every file against its checksum, scans it, then saves it to `strats/community/`. Templates go into `templates/` (old ones backed up). Anything dangerous goes to `strats/quarantine/` with a report and cannot be loaded. Warnings show a report and you decide.
+- **Upload** scans your strat (and any templates you add) first. With push access it uploads directly. Everyone else gets a staging folder plus GitHub's upload page, which turns their files into a pull request.
+- **Rate / Comment / Report** use GitHub Issues. Posting from the app needs a classic token with the `public_repo` scope (or your own token on your own repo); otherwise the issue opens in the browser.
+- **Uploader ID**: a 12-character hash of your PC specs and name. The specs never leave your PC. Put a friend's ID under Trusted IDs to skip the image scan for their uploads (strat text is always scanned).
+- Every strat you load on the Strategies tab is scanned too.
+
+The scanner blocks: programs or archives renamed as strats, binary data, script or command text, hidden encoded blobs, keys that leave the game (Windows key, Alt, Ctrl, Tab, Delete, `/` for chat), clicks outside the game window, images with data hidden after their end or a fake extension, unsafe ZIP contents, and anything Windows Defender flags. It warns about links, hidden Unicode, Enter/Escape presses, very long sleeps and image metadata. Images that pass are re-encoded so nothing hidden survives.
+
+**Moderation tab** (needs push access on the community repo): review queue with scan results, approve/merge or reject, reported uploads, remove, unhide, lock comments, ban or unban uploader IDs and GitHub users, edit the auto-mod rules. Bans can also block the GitHub account for real with a fine-grained token that only has "Block another user".
+
+**Auto-mod** runs on GitHub (see the community repo's README): closes dangerous pull requests, auto-merges clean ones from trusted IDs, limits uploads per day, hides uploads reported by 3 people, bans repeat offenders, and deletes comments with links or blocked words. Everything is logged in `moderation/log.md`.
+
+**Debug sharing**: Developer tab, "Share debug logs with the developer". After you agree, your latest dev log (no video) is scanned and shared publicly in the community repo's `debug/` folder so problems can be fixed.
+
+**Setting up the community repo (owner, once):** create a public repo named `tds-community-strats` on GitHub, then copy everything inside `community_repo/` into it and push. Optional: add the `BLOCK_TOKEN` secret described in its README.
+
 ## Tests
 ```
 python -m pytest

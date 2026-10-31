@@ -1,0 +1,267 @@
+"""Auto-moderation for the TDS community strats repo. Run by .github/workflows/automod.yml.
+
+Safe with pull_request_target: it never checks out or runs code from a pull request. PR files
+are fetched through the API as data and scanned with this repo's own scanner (main branch).
+
+Rules live in moderation/rules.json. Every action is appended to moderation/log.md as auto-mod.
+"""
+
+import base64
+import hashlib
+import json
+import os
+import sys
+import time
+from datetime import datetime, timezone
+from urllib.parse import quote
+
+sys.path.insert(0, os.path.dirname(__file__))
+import scan  # noqa: E402
+
+API = "https://api.github.com"
+BOT = "auto-mod"
+DEFAULT_RULES = {"auto_merge": "trusted", "trusted_ids": [], "max_prs_per_day": 5, "hide_after_reports": 3,
+                 "ban_after_danger": 2, "min_account_age_days": 7, "max_comment_length": 2000}
+LINK = scan.LINK
+
+
+class Repo:
+    def __init__(self, repo, token, http=None, block_token=""):
+        if http is None:
+            import requests as http
+        self.http, self.repo, self.block_token = http, repo, block_token
+        self.headers = {"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"}
+
+    def call(self, method, path, ok404=False, **kwargs):
+        url = path if path.startswith("http") else f"{API}/repos/{self.repo}{path}"
+        response = self.http.request(method, url, headers=self.headers, timeout=60, **kwargs)
+        if response.status_code == 404 and ok404:
+            return None
+        if response.status_code >= 400:
+            raise RuntimeError(f"{method} {path}: {response.status_code} {response.text[:200]}")
+        return response
+
+    def json(self, method, path, ok404=False, **kwargs):
+        response = self.call(method, path, ok404, **kwargs)
+        return None if response is None or response.status_code == 204 else response.json()
+
+    def read(self, path, default):
+        found = self.json("GET", f"/contents/{quote(path)}", ok404=True)
+        if not found:
+            return default, None
+        return base64.b64decode(found["content"]).decode(), found["sha"]
+
+    def write(self, path, text, message, sha):
+        body = {"message": message, "content": base64.b64encode(text.encode()).decode(), "branch": "main"}
+        if sha:
+            body["sha"] = sha
+        self.json("PUT", f"/contents/{quote(path)}", json=body)
+
+
+class AutoMod:
+    def __init__(self, repo, owner=""):
+        self.repo = repo
+        self.owner = owner
+        text, _ = repo.read("moderation/rules.json", "{}")
+        self.rules = {**DEFAULT_RULES, **json.loads(text or "{}")}
+        words, _ = repo.read("moderation/blocked_words.txt", "")
+        self.blocked_words = [w.strip().lower() for w in words.splitlines() if w.strip() and not w.startswith("#")]
+        self.actions = []
+
+    # ------------------------------------------------ shared state
+
+    def banned(self):
+        text, sha = self.repo.read("moderation/banned.json", '{"ids": {}, "users": {}, "strikes": {}}')
+        data = json.loads(text)
+        for key in ("ids", "users", "strikes"):
+            data.setdefault(key, {})
+        return data, sha
+
+    def save_banned(self, data, sha, message):
+        self.repo.write("moderation/banned.json", json.dumps(data, indent=2), message, sha)
+
+    def log(self, action, target, reason):
+        text, sha = self.repo.read("moderation/log.md", "# Moderation log\n\n| time (UTC) | moderator | action | target | reason |\n|---|---|---|---|---|\n")
+        row = f"| {time.strftime('%Y-%m-%d %H:%M', time.gmtime())} | {BOT} | {action} | {target} | {reason.replace('|', '/')} |\n"
+        self.repo.write("moderation/log.md", text + row, f"auto-mod: {action} {target}", sha)
+        self.actions.append((action, target, reason))
+
+    def comment(self, number, body):
+        self.repo.json("POST", f"/issues/{number}/comments", json={"body": body})
+
+    def close_pr(self, number, reason, details=""):
+        self.comment(number, f"Closed automatically: {reason}\n\n{details}".strip())
+        self.repo.json("PATCH", f"/pulls/{number}", json={"state": "closed"})
+        self.log("close PR", f"#{number}", reason)
+
+    def block(self, login):
+        if not self.repo.block_token:
+            return False
+        response = self.repo.http.request("PUT", f"{API}/user/blocks/{quote(login)}", timeout=30,
+                                          headers={"Authorization": f"Bearer {self.repo.block_token}",
+                                                   "Accept": "application/vnd.github+json"})
+        return response.status_code == 204
+
+    def ban(self, data, upload_id, login, reason):
+        today = time.strftime("%Y-%m-%d")
+        if upload_id:
+            data["ids"][upload_id] = {"reason": reason, "by": BOT, "date": today}
+        if login and login != self.owner:
+            data["users"][login] = {"reason": reason, "by": BOT, "date": today, "blocked": self.block(login)}
+        self.log("ban", f"{upload_id or '-'} / {login}", reason + (" (account blocked)" if data["users"].get(login, {}).get("blocked") else ""))
+
+    # ------------------------------------------------ pull requests
+
+    def scan_pr(self, number):
+        """Scan every file in a PR as data. Returns (report, upload_id)."""
+        report = scan.Report(f"PR #{number}")
+        upload_id, meta_files, contents = None, {}, {}
+        files = self.repo.json("GET", f"/pulls/{number}/files", params={"per_page": 100}) or []
+        for f in files:
+            name = f["filename"]
+            if f.get("status") == "removed":
+                report.add(scan.DANGER, f"{name}: uploads may not delete files")
+                continue
+            if not name.startswith(("community/", "debug/")):
+                report.add(scan.DANGER, f"{name}: uploads may only add files under community/ or debug/")
+                continue
+            data = self.repo.call("GET", f["raw_url"]).content
+            if name.endswith("/meta.json"):
+                try:
+                    meta = json.loads(data)
+                    upload_id, meta_files = meta.get("upload_id"), meta.get("files", {})
+                except ValueError:
+                    report.add(scan.DANGER, f"{name}: not valid JSON")
+                continue
+            contents[name] = data
+        trusted = upload_id in self.rules["trusted_ids"]
+        for name, data in contents.items():
+            lower = name.lower()
+            if lower.endswith(scan.IMAGE_EXTS):
+                sub, _ = scan.scan_image(data, name, trusted, antivirus_scan=False)
+            elif lower.endswith(".zip"):
+                sub = scan.scan_zip(data, name, trusted, antivirus_scan=False)
+            else:
+                sub = scan.scan_strat(data, name, antivirus_scan=False)
+            report.extend(sub, f"{name}: ")
+            if name.startswith("community/"):
+                rel = name.split("/", 3)[3] if name.count("/") >= 3 else name
+                if meta_files and meta_files.get(rel) != hashlib.sha256(data).hexdigest():
+                    report.add(scan.DANGER, f"{name}: does not match its checksum in meta.json")
+        if any(n.startswith("community/") for n in contents) and not upload_id:
+            report.add(scan.DANGER, "community upload without a meta.json upload ID")
+        return report, upload_id
+
+    def prs_today(self, login):
+        today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+        pulls = self.repo.json("GET", "/pulls", params={"state": "all", "per_page": 100}) or []
+        return sum(1 for p in pulls if p["user"]["login"] == login and p.get("created_at", today).startswith(today))
+
+    def handle_pr(self, number):
+        pr = self.repo.json("GET", f"/pulls/{number}")
+        if pr.get("state") != "open":
+            return
+        login = pr["user"]["login"]
+        data, sha = self.banned()
+        if login in data["users"]:
+            return self.close_pr(number, "the author is banned from this repo")
+        if login != self.owner and self.prs_today(login) > self.rules["max_prs_per_day"]:
+            return self.close_pr(number, f"daily limit of {self.rules['max_prs_per_day']} uploads reached, try again tomorrow")
+        report, upload_id = self.scan_pr(number)
+        if upload_id in data["ids"]:
+            return self.close_pr(number, "this uploader ID is banned")
+        if report.level == scan.DANGER:
+            self.close_pr(number, "the safety scan found a problem", f"```\n{report.text()}\n```")
+            strikes = data["strikes"]
+            for key in filter(None, [upload_id, f"user:{login}"]):
+                strikes[key] = strikes.get(key, 0) + 1
+            if max(strikes.get(upload_id or "", 0), strikes.get(f"user:{login}", 0)) >= self.rules["ban_after_danger"]:
+                self.ban(data, upload_id, login, f"{self.rules['ban_after_danger']} uploads failed the safety scan")
+            self.save_banned(data, sha, f"auto-mod strikes for {login}")
+            return
+        mode = self.rules["auto_merge"]
+        if report.level == scan.CLEAN and (mode == "all" or (mode == "trusted" and upload_id in self.rules["trusted_ids"])):
+            self.repo.json("PUT", f"/pulls/{number}/merge", json={"merge_method": "squash"})
+            self.log("merge", f"PR #{number}", f"clean scan, auto_merge={mode}")
+        else:
+            self.comment(number, f"Safety scan: {report.level}. Waiting for a moderator.\n\n```\n{report.text()}\n```")
+            self.log("hold", f"PR #{number}", f"scan {report.level}, auto_merge={mode}")
+
+    # ------------------------------------------------ issues and comments
+
+    def handle_comment(self, issue, comment):
+        login, body = comment["user"]["login"], comment.get("body") or ""
+        if login.endswith("[bot]") or login == self.owner:
+            return
+        data, _ = self.banned()
+        if login in data["users"]:
+            self.repo.call("DELETE", f"/issues/comments/{comment['id']}")
+            return self.log("delete comment", f"#{issue['number']}", f"{login} is banned")
+        lower = body.lower()
+        reason = ("contains a link" if LINK.search(body) else
+                  "contains a blocked word" if any(w in lower for w in self.blocked_words) else
+                  "too long" if len(body) > self.rules["max_comment_length"] else None)
+        if reason:
+            self.repo.call("DELETE", f"/issues/comments/{comment['id']}")
+            self.comment(issue["number"], f"@{login}'s comment was removed automatically: {reason}.")
+            return self.log("delete comment", f"#{issue['number']}", f"{login}: {reason}")
+        if body.strip().lower().startswith("report:"):
+            labels = {label["name"] for label in issue.get("labels", [])}
+            if "reported" not in labels:
+                self.repo.json("POST", f"/issues/{issue['number']}/labels", json={"labels": ["reported"]})
+            self.count_reports(issue)
+
+    def count_reports(self, issue):
+        comments = self.repo.json("GET", f"/issues/{issue['number']}/comments", params={"per_page": 100}) or []
+        reporters = {c["user"]["login"] for c in comments if (c.get("body") or "").strip().lower().startswith("report:")}
+        labels = {label["name"] for label in issue.get("labels", [])}
+        if len(reporters) >= self.rules["hide_after_reports"] and "hidden" not in labels:
+            self.repo.json("POST", f"/issues/{issue['number']}/labels", json={"labels": ["hidden"]})
+            self.log("hide", issue["title"], f"{len(reporters)} different users reported it")
+
+    def handle_issue(self, issue):
+        login = issue["user"]["login"]
+        data, _ = self.banned()
+        if login in data["users"] and issue.get("state") == "open":
+            self.comment(issue["number"], "Closed automatically: the author is banned from this repo.")
+            self.repo.json("PATCH", f"/issues/{issue['number']}", json={"state": "closed"})
+            self.log("close issue", f"#{issue['number']}", f"{login} is banned")
+
+    def pending_blocks(self):
+        data, sha = self.banned()
+        done = [login for login, entry in data["users"].items() if not entry.get("blocked") and self.block(login)]
+        for login in done:
+            data["users"][login]["blocked"] = True
+        if done:
+            self.save_banned(data, sha, f"auto-mod blocked {', '.join(done)}")
+            self.log("block accounts", ", ".join(done), "pending bans")
+
+    def sweep(self):
+        for pr in self.repo.json("GET", "/pulls", params={"state": "open", "per_page": 100}) or []:
+            self.handle_pr(pr["number"])
+        for issue in self.repo.json("GET", "/issues", params={"labels": "reported", "state": "open", "per_page": 100}) or []:
+            self.count_reports(issue)
+        self.pending_blocks()
+
+
+def run(event_name, payload, repo_name, token, block_token="", http=None):
+    repo = Repo(repo_name, token, http, block_token)
+    mod = AutoMod(repo, owner=payload.get("repository", {}).get("owner", {}).get("login", repo_name.split("/")[0]))
+    if event_name == "pull_request_target":
+        mod.handle_pr(payload["pull_request"]["number"])
+    elif event_name == "issue_comment":
+        if payload.get("action") == "created":
+            mod.handle_comment(payload["issue"], payload["comment"])
+    elif event_name == "issues":
+        mod.handle_issue(payload["issue"])
+    else:  # schedule, workflow_dispatch
+        mod.sweep()
+    return mod.actions
+
+
+if __name__ == "__main__":
+    with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+        event = json.load(f)
+    for action in run(os.environ["GITHUB_EVENT_NAME"], event, os.environ["GITHUB_REPOSITORY"],
+                      os.environ["GITHUB_TOKEN"], os.environ.get("BLOCK_TOKEN", "")):
+        print(*action, sep=" | ")

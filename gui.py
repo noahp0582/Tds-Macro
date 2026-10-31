@@ -6,14 +6,17 @@ through a queue polled with after(), so tkinter is only touched from its own thr
 """
 
 import json
+import os
 import queue
+import webbrowser
 import re
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
+from pathlib import Path
 
-from tds import config, devlog, recovery, runner, strat as S, tuner, vision
+from tds import community, config, devlog, moderation, recovery, runner, scanner, strat as S, tuner, vision
 from tds.context import Context
 from tds.recorder import Recorder
 
@@ -56,6 +59,25 @@ TEMPLATES = [
     ("claim.png", "Claim button in rewards"),
     ("close_rewards.png", "Close button in rewards"),
 ]
+
+
+def scan_ok(path, trusted=False):
+    """Scan a strat before use. Danger blocks it; warnings ask. Returns True when it may be used."""
+    report, _ = scanner.scan_file(path, trusted)
+    if report.level == scanner.DANGER:
+        messagebox.showerror("Blocked by the safety scan", report.text())
+        return False
+    if report.level == scanner.WARNING:
+        return messagebox.askyesno("Safety scan warnings", report.text() + "\n\nUse it anyway?")
+    return True
+
+
+def open_path(path):
+    """Open a folder in the file manager (Windows), or show where it is."""
+    try:
+        os.startfile(path)
+    except AttributeError:
+        messagebox.showinfo("Folder", str(path))
 
 
 # ---------------------------------------------------------------- screen picking
@@ -214,6 +236,9 @@ class StrategiesTab(ttk.Frame):
         except (OSError, S.StratError, ValueError) as err:
             messagebox.showerror("Cannot start", str(err))
             return
+        for var in self.paths:
+            if var.get().strip() and not scan_ok(var.get().strip()):
+                return
         dry = self.dry_run.get()
         dev = devlog.DevLog(self.app.cfg, capture=not dry)
         self.ctx = Context(self.app.cfg, log=self.app.log, dry_run=dry, dev=dev)
@@ -647,12 +672,20 @@ class DeveloperTab(ttk.Frame):
         ttk.Label(form, text="Locked templates (comma separated)").grid(row=row, column=0, sticky="w", padx=4)
         self.locked = tk.StringVar(value=", ".join(dev["locked_templates"]))
         ttk.Entry(form, textvariable=self.locked, width=50).grid(row=row, column=1, sticky="w")
+        ttk.Label(form, text="Dev logs folder (empty = devlogs/)").grid(row=row + 1, column=0, sticky="w", padx=4)
+        self.folder = tk.StringVar(value=dev.get("folder", ""))
+        folder_row = ttk.Frame(form)
+        folder_row.grid(row=row + 1, column=1, sticky="w")
+        ttk.Entry(folder_row, textvariable=self.folder, width=36).pack(side="left")
+        ttk.Button(folder_row, text="Browse", command=self.browse_folder).pack(side="left", padx=2)
+        ttk.Button(folder_row, text="New folder", command=self.new_folder).pack(side="left")
 
         buttons = ttk.Frame(self)
         buttons.pack(fill="x", pady=4)
         for text, command in (("Save", self.save), ("Test upload", self.test_upload),
                               ("Upload last session", self.upload_last), ("Revert last tune", self.revert),
-                              ("Open devlogs folder", self.open_folder)):
+                              ("Open devlogs folder", self.open_folder),
+                              ("Share debug logs with the developer", self.share_debug)):
             ttk.Button(buttons, text=text, command=command).pack(side="left", padx=2)
 
         ttk.Label(self, text="Template candidates (the game UI may have changed)", font=("", 10, "bold")).pack(anchor="w", pady=(10, 2))
@@ -685,6 +718,12 @@ class DeveloperTab(ttk.Frame):
             value = var.get().strip()
             dev[key] = (float(value) if key == "heartbeat_s" else int(value)) if key in ("heartbeat_s", "video_fps", "video_budget_mb") else value
         dev["locked_templates"] = [t.strip() for t in self.locked.get().split(",") if t.strip()]
+        dev["folder"] = self.folder.get().strip()
+        if dev["folder"]:
+            try:
+                devlog.check_writable(dev["folder"])
+            except OSError as err:
+                raise ValueError(f"Cannot write to the dev logs folder: {err}") from None
         if not devlog.REPO_RE.match(dev["repo"]):
             raise ValueError("Repo must look like owner/name")
         return dev
@@ -697,6 +736,53 @@ class DeveloperTab(ttk.Frame):
             return
         config.save(self.app.cfg)
         messagebox.showinfo("Developer", "Saved")
+
+    def share_debug(self):
+        session = devlog.latest_session(devlog.logs_folder(self.app.cfg))
+        if session is None:
+            messagebox.showinfo("Share debug logs", "No dev log sessions yet. Turn on Developer mode and play a match first.")
+            return
+        if not messagebox.askyesno("Share debug logs", (
+                f"Share {session.name} with the developer?\n\n"
+                "The screenshots and logs will be PUBLIC in the community repo on GitHub. They can show your "
+                "Roblox username, chat and other players. Video is not included. Your tokens and webhook are removed.\n\n"
+                "Do you agree to share it publicly?")):
+            return
+        cfg = self.app.cfg
+        api = community.Api(cfg["community"]["repo"], community.token_for(cfg))
+        staging = devlog.logs_folder(cfg) / "staging"
+
+        def work():
+            report, result = community.share_debug(api, session, community.upload_id(), staging, open_browser=webbrowser.open)
+            if result is None:
+                return "Blocked by the safety scan:\n" + report.text()
+            if result[0] == "uploaded":
+                return f"Shared {session.name}"
+            open_path(result[2])
+            return f"Drag the file from the opened folder into the GitHub page to finish sharing.\n{result[1]}"
+        self.in_background(work, "Share debug logs")
+
+    def browse_folder(self):
+        folder = filedialog.askdirectory(title="Dev logs folder", mustexist=False,
+                                         initialdir=self.folder.get() or str(devlog.DEVLOGS.parent))
+        if folder:
+            self.folder.set(folder)
+
+    def new_folder(self):
+        parent = filedialog.askdirectory(title="Create the new folder inside", mustexist=True)
+        if not parent:
+            return
+        name = simpledialog.askstring("New folder", "Folder name:", parent=self)
+        if not name or not re.fullmatch(r"[\w .-]+", name) or name.strip(". ") == "":
+            if name:
+                messagebox.showerror("New folder", "Use letters, numbers, spaces, dots, dashes or underscores.")
+            return
+        try:
+            folder = devlog.check_writable(Path(parent) / name.strip())
+        except OSError as err:
+            messagebox.showerror("New folder", str(err))
+            return
+        self.folder.set(str(folder))
 
     def in_background(self, work, done_title):
         def run():
@@ -723,7 +809,7 @@ class DeveloperTab(ttk.Frame):
         self.in_background(work, "Test upload")
 
     def upload_last(self):
-        session = devlog.latest_session()
+        session = devlog.latest_session(devlog.logs_folder(self.app.cfg))
         if session is None:
             messagebox.showinfo("Upload", "No dev log sessions yet.")
             return
@@ -740,13 +826,9 @@ class DeveloperTab(ttk.Frame):
         self.refresh_candidates()
 
     def open_folder(self):
-        devlog.DEVLOGS.mkdir(exist_ok=True)
-        try:
-            import os
-
-            os.startfile(devlog.DEVLOGS)
-        except AttributeError:
-            messagebox.showinfo("Dev logs", str(devlog.DEVLOGS))
+        folder = devlog.logs_folder(self.app.cfg)
+        folder.mkdir(parents=True, exist_ok=True)
+        open_path(folder)
 
     def refresh_candidates(self):
         self.items = tuner.list_candidates()
@@ -785,6 +867,375 @@ class DeveloperTab(ttk.Frame):
         if template:
             tuner.reject_candidate(template)
             self.refresh_candidates()
+
+
+# ---------------------------------------------------------------- Community tab
+
+class CommunityTab(ttk.Frame):
+    COLUMNS = ("name", "map", "mode", "author", "uploader", "rating", "comments", "templates")
+
+    def __init__(self, parent, app):
+        super().__init__(parent, padding=8)
+        self.app = app
+        self.uploads = []
+        self.feedback = None
+        self.my_id = community.upload_id()
+
+        top = ttk.Frame(self)
+        top.pack(fill="x")
+        ttk.Label(top, text=f"Your uploader ID: {self.my_id}").pack(side="left")
+        ttk.Button(top, text="Copy", command=self.copy_id).pack(side="left", padx=4)
+        ttk.Label(top, text="Trusted IDs (images skip the scan)").pack(side="left", padx=(16, 4))
+        self.trusted = tk.StringVar(value=", ".join(app.cfg["community"]["trusted_ids"]))
+        ttk.Entry(top, textvariable=self.trusted, width=30).pack(side="left")
+        ttk.Button(top, text="Save", command=self.save_trusted).pack(side="left", padx=4)
+
+        self.table = ttk.Treeview(self, columns=self.COLUMNS, show="headings", height=10)
+        for column in self.COLUMNS:
+            self.table.heading(column, text=column.title())
+            self.table.column(column, width=95)
+        self.table.pack(fill="both", expand=True, pady=6)
+        self.table.bind("<<TreeviewSelect>>", lambda _: self.load_feedback())
+
+        buttons = ttk.Frame(self)
+        buttons.pack(fill="x")
+        for text, command in (("Refresh", self.refresh), ("Download", self.download), ("Upload", self.upload),
+                              ("Scan a file", self.scan_file), ("Open quarantine", self.open_quarantine)):
+            ttk.Button(buttons, text=text, command=command).pack(side="left", padx=2)
+
+        lower = ttk.Frame(self)
+        lower.pack(fill="both", expand=True, pady=6)
+        self.comments = ScrolledText(lower, height=8, state="disabled", wrap="word")
+        self.comments.pack(side="left", fill="both", expand=True)
+        actions = ttk.Frame(lower)
+        actions.pack(side="left", fill="y", padx=6)
+        self.stars = tk.IntVar(value=5)
+        ttk.Spinbox(actions, from_=1, to=5, width=4, textvariable=self.stars).pack(anchor="w")
+        ttk.Button(actions, text="Rate", command=self.rate).pack(fill="x", pady=1)
+        self.text = tk.StringVar()
+        ttk.Entry(actions, textvariable=self.text, width=28).pack(fill="x", pady=1)
+        ttk.Button(actions, text="Comment", command=self.comment).pack(fill="x", pady=1)
+        self.reason = tk.StringVar(value=community.REPORT_REASONS[0])
+        ttk.Combobox(actions, textvariable=self.reason, values=community.REPORT_REASONS, state="readonly").pack(fill="x", pady=(8, 1))
+        ttk.Button(actions, text="Report", command=self.report).pack(fill="x")
+
+    def api(self):
+        cfg = self.app.cfg
+        return community.Api(cfg["community"]["repo"], community.token_for(cfg))
+
+    def copy_id(self):
+        self.clipboard_clear()
+        self.clipboard_append(self.my_id)
+
+    def save_trusted(self):
+        ids = [t.strip() for t in self.trusted.get().split(",") if t.strip()]
+        if not all(re.fullmatch(r"[0-9a-f]{12}", t) for t in ids):
+            messagebox.showerror("Trusted IDs", "Uploader IDs are 12 characters, 0-9 and a-f.")
+            return
+        self.app.cfg["community"]["trusted_ids"] = ids
+        config.save(self.app.cfg)
+        messagebox.showinfo("Trusted IDs", "Saved")
+
+    def background(self, work, done):
+        def run():
+            try:
+                result = work()
+            except Exception as err:
+                message = str(err)  # err is cleared when the except block ends
+                self.app.call(lambda: messagebox.showerror("Community", message))
+                return
+            self.app.call(lambda: done(result))
+        threading.Thread(target=run, daemon=True).start()
+
+    def refresh(self):
+        api = self.api()
+
+        def work():
+            uploads = community.list_uploads(api)
+            for upload in uploads:
+                upload["feedback"] = community.get_feedback(api, upload["issue"], upload["meta"].get("github_user", ""))
+            return uploads
+
+        def done(uploads):
+            self.uploads = uploads
+            self.table.delete(*self.table.get_children())
+            trusted = self.app.cfg["community"]["trusted_ids"]
+            for index, u in enumerate(uploads):
+                meta, fb = u["meta"], u["feedback"]
+                self.table.insert("", "end", iid=str(index), values=(
+                    meta.get("title", u["name"]), meta.get("map", ""), meta.get("mode", ""), meta.get("author", ""),
+                    u["id"] + (" (trusted)" if u["id"] in trusted else ""),
+                    f"{fb['average']} ({fb['ratings']})" if fb["average"] else "-", len(fb["comments"]),
+                    "yes" if any(f.startswith("templates/") for f in u["files"]) else "no"))
+        self.background(work, done)
+
+    def selected(self):
+        selection = self.table.selection()
+        return self.uploads[int(selection[0])] if selection else None
+
+    def load_feedback(self):
+        upload = self.selected()
+        self.comments.configure(state="normal")
+        self.comments.delete("1.0", "end")
+        if upload:
+            for c in upload.get("feedback", {}).get("comments", []):
+                self.comments.insert("end", f"{c['user']} ({c['date']}):\n{c['body']}\n\n")  # plain text only
+        self.comments.configure(state="disabled")
+
+    def download(self):
+        upload = self.selected()
+        if not upload:
+            messagebox.showinfo("Download", "Select an upload first.")
+            return
+        api, trusted = self.api(), self.app.cfg["community"]["trusted_ids"]
+        strats_dir, templates_dir = config.STRATS, config.TEMPLATES
+
+        def done(result):
+            status, report, files = result
+            if status == "saved":
+                messagebox.showinfo("Download", f"Saved to strats/community.\n\n{report.text()}")
+            elif status == "quarantined":
+                messagebox.showerror("Blocked by the safety scan", f"Moved to strats/quarantine.\n\n{report.text()}")
+            elif messagebox.askyesno("Safety scan warnings", report.text() + "\n\nKeep it?"):
+                community.save_upload(upload, files, strats_dir, templates_dir)
+        self.background(lambda: community.download(api, upload, strats_dir, templates_dir, trusted), done)
+
+    def upload(self):
+        path = filedialog.askopenfilename(initialdir=config.STRATS, filetypes=[("Strat", "*.strat")])
+        if not path:
+            return
+        templates = filedialog.askopenfilenames(title="Templates to include (optional, Cancel for none)",
+                                                initialdir=config.TEMPLATES, filetypes=[("PNG", "*.png")])
+        try:
+            report, name, package = community.prepare_upload(path, templates, config.TEMPLATES, self.my_id)
+        except ValueError as err:
+            messagebox.showerror("Upload", f"Templates must come from the templates folder: {err}")
+            return
+        if report.level == scanner.DANGER:
+            messagebox.showerror("Blocked by the safety scan", report.text())
+            return
+        if report.level == scanner.WARNING and not messagebox.askyesno("Safety scan warnings", report.text() + "\n\nUpload anyway?"):
+            return
+        api, folder = self.api(), f"community/{self.my_id}/{name}"
+        staging = config.STRATS / "staging"
+
+        def done(result):
+            if result[0] == "uploaded":
+                messagebox.showinfo("Upload", f"Uploaded {name}.")
+            else:
+                open_path(result[2])
+                messagebox.showinfo("Upload", "Drag every file from the opened folder into the GitHub page, "
+                                    "then press 'Propose changes'. A moderator reviews it after the safety check.")
+        self.background(lambda: community.publish(api, folder, package, staging, webbrowser.open), done)
+
+    def scan_file(self):
+        path = filedialog.askopenfilename(filetypes=[("Strat or image", "*.strat *.txt *.png *.jpg *.zip"), ("All", "*.*")])
+        if path:
+            report, _ = scanner.scan_file(path)
+            (messagebox.showerror if report.level == scanner.DANGER else messagebox.showinfo)("Scan", report.text())
+
+    def open_quarantine(self):
+        folder = config.STRATS / "quarantine"
+        folder.mkdir(parents=True, exist_ok=True)
+        open_path(folder)
+
+    def post(self, action):
+        upload = self.selected()
+        if not upload:
+            messagebox.showinfo("Community", "Select an upload first.")
+            return
+        api = self.api()
+
+        def done(result):
+            if result[0] == "browser":
+                webbrowser.open(result[1])
+            else:
+                self.refresh()
+        self.background(lambda: action(api, upload), done)
+
+    def rate(self):
+        self.post(lambda api, u: community.rate(api, u["key"], self.stars.get(), self.text.get(), u["issue"]))
+
+    def comment(self):
+        self.post(lambda api, u: community.comment(api, u["key"], self.text.get(), u["issue"]))
+
+    def report(self):
+        self.post(lambda api, u: community.report_upload(api, u["key"], self.reason.get(), self.text.get(), u["issue"]))
+
+
+# ---------------------------------------------------------------- Moderation tab
+
+class ModerationTab(ttk.Frame):
+    def __init__(self, parent, app):
+        super().__init__(parent, padding=8)
+        self.app = app
+        self.queue, self.reports = [], []
+        top = ttk.Frame(self)
+        top.pack(fill="x")
+        self.status = ttk.Label(top, text="Press Check access to load the moderation tools.")
+        self.status.pack(side="left")
+        ttk.Button(top, text="Check access / Refresh", command=self.refresh).pack(side="right")
+
+        ttk.Label(self, text="Review queue (pull requests)", font=("", 10, "bold")).pack(anchor="w", pady=(8, 0))
+        self.prs = tk.Listbox(self, height=6)
+        self.prs.pack(fill="x")
+        self.prs.bind("<<ListboxSelect>>", lambda _: self.show_pr())
+        pr_buttons = ttk.Frame(self)
+        pr_buttons.pack(fill="x")
+        ttk.Button(pr_buttons, text="Approve and merge", command=self.merge).pack(side="left", padx=2)
+        ttk.Button(pr_buttons, text="Reject", command=self.reject).pack(side="left", padx=2)
+
+        ttk.Label(self, text="Reported uploads", font=("", 10, "bold")).pack(anchor="w", pady=(8, 0))
+        self.reported = tk.Listbox(self, height=5)
+        self.reported.pack(fill="x")
+        r_buttons = ttk.Frame(self)
+        r_buttons.pack(fill="x")
+        ttk.Button(r_buttons, text="Remove upload", command=self.remove).pack(side="left", padx=2)
+        ttk.Button(r_buttons, text="Unhide", command=self.unhide).pack(side="left", padx=2)
+        ttk.Button(r_buttons, text="Lock comments", command=self.lock).pack(side="left", padx=2)
+
+        bans = ttk.Frame(self)
+        bans.pack(fill="x", pady=(8, 0))
+        ttk.Label(bans, text="Ban").pack(side="left")
+        self.ban_kind = tk.StringVar(value="users")
+        ttk.Combobox(bans, textvariable=self.ban_kind, values=["users", "ids"], width=6, state="readonly").pack(side="left", padx=2)
+        self.ban_value = tk.StringVar()
+        ttk.Entry(bans, textvariable=self.ban_value, width=20).pack(side="left", padx=2)
+        self.ban_reason = tk.StringVar()
+        ttk.Entry(bans, textvariable=self.ban_reason, width=26).pack(side="left", padx=2)
+        ttk.Button(bans, text="Ban", command=self.ban).pack(side="left", padx=2)
+        ttk.Button(bans, text="Unban", command=self.unban).pack(side="left", padx=2)
+        ttk.Label(bans, text="Block token").pack(side="left", padx=(12, 2))
+        self.block_token = tk.StringVar(value=app.cfg["community"]["block_token"])
+        ttk.Entry(bans, textvariable=self.block_token, width=16, show="*").pack(side="left")
+
+        rules = ttk.Frame(self)
+        rules.pack(fill="x", pady=(8, 0))
+        ttk.Label(rules, text="Auto-mod rules (JSON)").pack(anchor="w")
+        self.rules = tk.Text(rules, height=6)
+        self.rules.pack(fill="x")
+        ttk.Button(rules, text="Save rules", command=self.save_rules).pack(anchor="w", pady=2)
+
+        self.detail = ScrolledText(self, height=6, state="disabled")
+        self.detail.pack(fill="both", expand=True, pady=4)
+
+    def api(self):
+        cfg = self.app.cfg
+        return community.Api(cfg["community"]["repo"], community.token_for(cfg))
+
+    def moderator(self):
+        return "app-moderator"
+
+    def background(self, work, done=None):
+        def run():
+            try:
+                result = work()
+            except Exception as err:
+                message = str(err)  # err is cleared when the except block ends
+                self.app.call(lambda: messagebox.showerror("Moderation", message))
+                return
+            if done:
+                self.app.call(lambda: done(result))
+        threading.Thread(target=run, daemon=True).start()
+
+    def refresh(self):
+        api = self.api()
+        trusted = self.app.cfg["community"]["trusted_ids"]
+        block_token = self.block_token.get().strip()
+
+        def work():
+            if not moderation.can_moderate(api):
+                return None
+            blocked = moderation.apply_pending_blocks(api, block_token)
+            return (moderation.review_queue(api, trusted), moderation.reports(api), moderation.get_rules(api), blocked)
+
+        def done(result):
+            if result is None:
+                self.status.configure(text="No moderation access: the community token needs push access on the repo.")
+                return
+            self.queue, self.reports, rules, blocked = result
+            self.status.configure(text=f"{len(self.queue)} pull requests, {len(self.reports)} reported"
+                                       + (f", blocked {', '.join(blocked)}" if blocked else ""))
+            self.prs.delete(0, "end")
+            for item in self.queue:
+                self.prs.insert("end", f"#{item['number']} {item['title']} by {item['user']}  "
+                                       f"[scan {item['report'].level}, CI {item['ci']}]")
+            self.reported.delete(0, "end")
+            for issue in self.reports:
+                self.reported.insert("end", f"{issue['title']}  ({issue.get('comments', 0)} comments)")
+            self.rules.delete("1.0", "end")
+            self.rules.insert("end", json.dumps(rules, indent=2))
+        self.background(work, done)
+
+    def show_pr(self):
+        selection = self.prs.curselection()
+        if not selection:
+            return
+        item = self.queue[selection[0]]
+        self.detail.configure(state="normal")
+        self.detail.delete("1.0", "end")
+        self.detail.insert("end", f"Uploader ID: {item['upload_id']}\nFiles: {', '.join(item['files'])}\n\n{item['report'].text()}")
+        self.detail.configure(state="disabled")
+
+    def chosen(self, listbox, items):
+        selection = listbox.curselection()
+        return items[selection[0]] if selection else None
+
+    def merge(self):
+        item = self.chosen(self.prs, self.queue)
+        if item:
+            self.background(lambda: moderation.merge_pr(self.api(), item, self.moderator()), lambda _: self.refresh())
+
+    def reject(self):
+        item = self.chosen(self.prs, self.queue)
+        reason = item and simpledialog.askstring("Reject", "Reason:", parent=self)
+        if reason:
+            self.background(lambda: moderation.close_pr(self.api(), item["number"], reason, self.moderator()),
+                            lambda _: self.refresh())
+
+    def remove(self):
+        issue = self.chosen(self.reported, self.reports)
+        reason = issue and simpledialog.askstring("Remove upload", "Reason:", parent=self)
+        if reason:
+            self.background(lambda: moderation.remove_upload(self.api(), issue["title"], reason, self.moderator(), issue),
+                            lambda _: self.refresh())
+
+    def unhide(self):
+        issue = self.chosen(self.reported, self.reports)
+        if issue:
+            self.background(lambda: moderation.unhide(self.api(), issue["number"], self.moderator()), lambda _: self.refresh())
+
+    def lock(self):
+        issue = self.chosen(self.reported, self.reports)
+        if issue:
+            self.background(lambda: moderation.lock_issue(self.api(), issue["number"], self.moderator()), lambda _: self.refresh())
+
+    def ban(self):
+        kind, value, reason = self.ban_kind.get(), self.ban_value.get().strip(), self.ban_reason.get().strip()
+        if not value or not reason:
+            messagebox.showinfo("Ban", "Enter who to ban and a reason.")
+            return
+        self.app.cfg["community"]["block_token"] = self.block_token.get().strip()
+        config.save(self.app.cfg)
+        self.background(lambda: moderation.ban(self.api(), kind, value, reason, self.moderator(), self.block_token.get().strip()),
+                        lambda entry: messagebox.showinfo("Ban", f"Banned {value}" + (" and blocked the account" if entry.get("blocked") else "")))
+
+    def unban(self):
+        kind, value = self.ban_kind.get(), self.ban_value.get().strip()
+        if value:
+            self.background(lambda: moderation.unban(self.api(), kind, value, self.moderator(), self.block_token.get().strip()),
+                            lambda found: messagebox.showinfo("Unban", f"Unbanned {value}" if found else f"{value} was not banned"))
+
+    def save_rules(self):
+        try:
+            rules = json.loads(self.rules.get("1.0", "end"))
+            if not isinstance(rules, dict):
+                raise ValueError("rules must be a JSON object")
+        except ValueError as err:
+            messagebox.showerror("Rules", str(err))
+            return
+        self.background(lambda: moderation.save_rules(self.api(), rules, self.moderator()),
+                        lambda _: messagebox.showinfo("Rules", "Saved"))
 
 
 # ---------------------------------------------------------------- Stats tab
@@ -858,6 +1309,8 @@ class App(tk.Tk):
         tabs.add(DiscordTab(tabs, self), text="Discord")
         tabs.add(ExtrasTab(tabs, self), text="Extras")
         tabs.add(DeveloperTab(tabs, self), text="Developer")
+        tabs.add(CommunityTab(tabs, self), text="Community")
+        tabs.add(ModerationTab(tabs, self), text="Moderation")
         stats = StatsTab(tabs)
         tabs.add(stats, text="Stats")
         tabs.bind("<<NotebookTabChanged>>", lambda _: stats.refresh())

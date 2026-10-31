@@ -107,6 +107,13 @@ DEFAULTS = {
         "repo": "noahp0582/Tds-Macro",
         "branch": "devlogs",
         "token": "",
+        "folder": "",  # empty = devlogs/ next to the macro
+    },
+    "community": {
+        "repo": "noahp0582/tds-community-strats",
+        "token": "",        # empty = use the dev token
+        "block_token": "",  # fine-grained, only "Block another user" (for real account blocks)
+        "trusted_ids": [],  # uploader IDs whose images skip the image scan
     },
 }
 

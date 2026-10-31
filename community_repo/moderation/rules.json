@@ -1,0 +1,9 @@
+{
+  "auto_merge": "trusted",
+  "trusted_ids": [],
+  "max_prs_per_day": 5,
+  "hide_after_reports": 3,
+  "ban_after_danger": 2,
+  "min_account_age_days": 7,
+  "max_comment_length": 2000
+}

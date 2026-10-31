@@ -380,3 +380,23 @@ def test_dry_run_with_dev_mode(tmp_path, monkeypatch):
     assert {"log", "phase", "input", "walk", "step_start", "step_end", "result"} <= kinds
     assert (dev.dir / "session.json").exists()
     assert (dev.dir / "tuning.json").exists()
+
+
+# ---------------------------------------------------------------- logs folder
+
+def test_custom_logs_folder_used_everywhere(tmp_path):
+    folder = tmp_path / "my logs"
+    cfg = dev_cfg(folder=str(folder))
+    assert devlog.logs_folder(cfg) == folder
+    log = DevLog(cfg)
+    log.close()
+    assert log.dir.parent == folder
+    assert devlog.latest_session(devlog.logs_folder(cfg)) == log.dir
+    assert tuner.revert_last_tune(cfg) == "No auto-tune to revert"  # looks in the custom folder
+
+
+def test_unwritable_logs_folder_refused(tmp_path):
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    with pytest.raises(OSError):
+        devlog.check_writable(blocker / "sub")

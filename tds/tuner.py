@@ -22,7 +22,7 @@ import time
 from pathlib import Path
 
 from . import config
-from .devlog import DEVLOGS, NEAR_MISS, safe_name
+from .devlog import NEAR_MISS, logs_folder, safe_name
 
 FLOOR = 0.60
 CONF_STEP = 0.03
@@ -30,9 +30,6 @@ ROUTE_STEP_MS = 300
 REFRESH_BELOW = 0.80
 SIMILAR = 0.90
 CANDIDATES = config.TEMPLATES / "candidates"
-HISTORY = config.TEMPLATES / "history"
-LAST_TUNE = DEVLOGS / "last_tune.json"
-PRE_TUNE = config.SETTINGS_PATH.with_name("settings.json.pre-tune")
 
 
 def read_events(session_dir):
@@ -305,13 +302,13 @@ def apply_tune(cfg, session_dir, log=print, settings_path=None, templates_dir=No
     return changes
 
 
-def revert_last_tune(cfg, devlogs=DEVLOGS, settings_path=None, templates_dir=None):
+def revert_last_tune(cfg, devlogs=None, settings_path=None, templates_dir=None):
     """Undo the last apply_tune(): settings and replaced templates. Returns a message."""
     from . import vision
 
     settings_path = Path(settings_path or config.SETTINGS_PATH)
     templates_dir = Path(templates_dir or config.TEMPLATES)
-    record_path = Path(devlogs) / "last_tune.json"
+    record_path = Path(devlogs or logs_folder(cfg)) / "last_tune.json"
     if not record_path.exists():
         return "No auto-tune to revert"
     record = json.loads(record_path.read_text())

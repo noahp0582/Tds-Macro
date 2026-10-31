@@ -1,0 +1,28 @@
+name: scan
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Scanner from main (never from the pull request)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: base
+      - name: Pull request files (data only, nothing from here is run)
+        uses: actions/checkout@v4
+        with:
+          path: pr
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pillow
+      - name: Safety scan
+        run: |
+          git -C pr diff --name-status origin/main HEAD > changes.txt
+          cat changes.txt
+          python base/scanner/check_pr.py pr changes.txt base/moderation/banned.json

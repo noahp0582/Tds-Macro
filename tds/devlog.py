@@ -38,6 +38,22 @@ BRANCH_RE = re.compile(r"^[A-Za-z0-9_./-]+$")
 BASE_HEIGHT = 1080
 
 
+def logs_folder(cfg):
+    """Where dev log sessions go: the Developer tab's folder, or devlogs/ next to the macro."""
+    folder = cfg.get("dev", {}).get("folder", "").strip()
+    return Path(folder).expanduser() if folder else DEVLOGS
+
+
+def check_writable(folder):
+    """Create the folder if needed and prove we can write there. Raises OSError with a clear message."""
+    folder = Path(folder).expanduser()
+    folder.mkdir(parents=True, exist_ok=True)
+    probe = folder / ".write-test"
+    probe.write_text("ok")
+    probe.unlink()
+    return folder
+
+
 def safe_name(text):
     return re.sub(r"[^A-Za-z0-9_.-]+", "_", text).strip("_")[:80] or "x"
 
@@ -51,7 +67,7 @@ def sanitize(cfg):
 
 
 class DevLog:
-    def __init__(self, cfg, capture=True, root=DEVLOGS):
+    def __init__(self, cfg, capture=True, root=None):
         dev = cfg["dev"]
         self.enabled = bool(dev["enabled"])
         self.capture = capture and self.enabled
@@ -61,7 +77,7 @@ class DevLog:
         self.phase = ""
         if not self.enabled:
             return
-        self.dir = Path(root) / time.strftime("%Y%m%d-%H%M%S")
+        self.dir = Path(root or logs_folder(cfg)) / time.strftime("%Y%m%d-%H%M%S")
         (self.dir / "shots").mkdir(parents=True, exist_ok=True)
         (self.dir / "crops").mkdir(exist_ok=True)
         self.start = time.time()

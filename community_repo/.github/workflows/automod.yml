@@ -1,0 +1,35 @@
+name: automod
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+  issues:
+    types: [opened]
+  issue_comment:
+    types: [created]
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+concurrency:
+  group: automod
+  cancel-in-progress: false
+jobs:
+  automod:
+    runs-on: ubuntu-latest
+    steps:
+      # Always the main branch. pull_request_target must never check out or run PR code,
+      # because this job has write access and the BLOCK_TOKEN secret.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests pillow
+      - run: python scanner/automod.py
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BLOCK_TOKEN: ${{ secrets.BLOCK_TOKEN }}

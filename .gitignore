@@ -7,3 +7,6 @@ devlogs/
 settings.json.pre-tune
 templates/candidates/
 templates/history/
+strats/community/
+strats/quarantine/
+strats/staging/
