@@ -1,6 +1,7 @@
 """TDS Macro GUI.
 
-Tabs: Strategies, Record, Settings, Discord, Extras, Stats.
+Side menu: Home, Strats, Setup, Settings, plus Developer, Moderation, Stats and All settings
+when "Show advanced pages" is on.
 The macro runs in a worker thread. Log lines and recorder questions reach tkinter
 through a queue polled with after(), so tkinter is only touched from its own thread.
 """
@@ -16,6 +17,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 from pathlib import Path
 
+import launcher
 from tds import community, config, devlog, moderation, recovery, runner, scanner, strat as S, tuner, vision
 from tds.context import Context
 from tds.recorder import Recorder
@@ -147,113 +149,335 @@ def box_to_fraction(box):
 
 # ---------------------------------------------------------------- Strategies tab
 
-class StrategiesTab(ttk.Frame):
+# ---------------------------------------------------------------- look
+
+FONT = "Segoe UI"
+PALETTE = {
+    "dark": {"bg": "#1c1c1c", "field": "#2b2b2b", "fg": "#f2f2f2", "muted": "#9aa0a6", "select": "#2f6fb3",
+             "menu": "#202020", "menu_on": "#2d2d2d", "accent": "#57c8ff"},
+    "light": {"bg": "#fafafa", "field": "#ffffff", "fg": "#1c1c1c", "muted": "#5f6368", "select": "#9cc3f5",
+              "menu": "#f3f3f3", "menu_on": "#e5e5e5", "accent": "#005fb8"},
+}
+GREEN, YELLOW, GRAY, RED = "#3fb950", "#d29922", "#8b949e", "#f85149"
+REQUIRED = ["play.png", "ready.png", "e_prompt.png", "map_search.png", "victory.png", "defeat.png", "restart.png",
+            "play_again.png", "skip.png", "tower_menu.png", "upgrade_ready.png", "sell.png", "cannot_place.png",
+            "get_more.png", "target_button.png", "disconnected.png"]
+PHASES = {
+    "idle": "Ready", "launch": "Starting Roblox", "lobby": "In the main lobby", "selecting_mode": "Choosing the mode",
+    "lobby_load": "Waiting for the lobby to load", "selecting_map": "Voting for the map",
+    "match_start": "Waiting for the match to start", "playing_step": "Playing",
+    "waiting_for_end": "Waiting for the match to end",
+}
+ROUTES = {"map_model": "From the lobby spawn to the map selection model (the E prompt should show)",
+          "vote_board": "From the map model to the vote board (the E prompt should show)"}
+REGIONS = {"map_name": "Map name at the top of the screen during a match",
+           "target_text": "Target text in an open tower panel (First, Strongest...)",
+           "hardcore_slot_1": "Hardcore board 1 (map name)", "hardcore_slot_2": "Hardcore board 2 (map name)",
+           "hardcore_slot_3": "Hardcore board 3 (map name)", "hardcore_slot_4": "Hardcore board 4 (map name)"}
+
+
+def apply_theme(root, theme):
+    """Sun Valley (Windows 11 look) when installed, otherwise the built-in clam theme."""
+    try:
+        import sv_ttk
+
+        sv_ttk.set_theme(theme)
+    except ImportError:
+        ttk.Style(root).theme_use("clam")
+    colors = PALETTE[theme]
+    style = ttk.Style(root)
+    style.configure("Title.TLabel", font=(FONT, 20, "bold"))
+    style.configure("Heading.TLabel", font=(FONT, 13, "bold"))
+    style.configure("Muted.TLabel", foreground=colors["muted"])
+    style.configure("Status.TLabel", font=(FONT, 15, "bold"))
+    style.configure("Dot.TLabel", font=(FONT, 16))
+    style.configure("Big.Accent.TButton", font=(FONT, 13, "bold"), padding=(30, 12))
+    style.configure("Stop.TButton", font=(FONT, 13, "bold"), padding=(30, 12), foreground=RED)
+    style.configure("Menu.Toolbutton", font=(FONT, 11), padding=(14, 9), anchor="w")
+    restyle(root, colors)
+
+
+def restyle(widget, colors):
+    """Plain Tk widgets (lists, text, canvas) do not follow the ttk theme; color them by hand."""
+    if isinstance(widget, (tk.Listbox, tk.Text)):
+        widget.configure(bg=colors["field"], fg=colors["fg"], selectbackground=colors["select"],
+                         highlightthickness=0, borderwidth=0)
+        if isinstance(widget, tk.Text):
+            widget.configure(insertbackground=colors["fg"])
+    elif isinstance(widget, tk.Canvas):
+        widget.configure(bg=colors["bg"], highlightthickness=0)
+    for child in widget.winfo_children():
+        restyle(child, colors)
+
+
+def list_strats():
+    """Strat files the Home page offers: strats/ and strats/community/ (never quarantine)."""
+    found = sorted(config.STRATS.glob("*.strat")) + sorted((config.STRATS / "community").glob("*.strat"))
+    return [p for p in found if p.is_file()]
+
+
+def setup_status(cfg, strat=None, tesseract=True):
+    """What is still missing before a first run. Drives the Home card and the Setup page ticks."""
+    required = list(REQUIRED) + ([f"modes/{strat.difficulty}.png"] if strat and strat.difficulty else [])
+    missing = [name for name in required if not (config.TEMPLATES / name).exists()]
+    routes = [name for name in ROUTES if not cfg["ui"]["routes_ok"].get(name)]
+    return {"tesseract": tesseract, "required": required, "missing": missing, "routes": routes,
+            "done": tesseract and not missing and not routes}
+
+
+def scrollable(parent):
+    """A vertically scrolling area. Returns the inner frame to put widgets in."""
+    canvas = tk.Canvas(parent, highlightthickness=0)
+    bar = ttk.Scrollbar(parent, orient="vertical", command=canvas.yview)
+    body = ttk.Frame(canvas)
+    body.bind("<Configure>", lambda _: canvas.configure(scrollregion=canvas.bbox("all")))
+    window = canvas.create_window((0, 0), window=body, anchor="nw")
+    canvas.bind("<Configure>", lambda e: canvas.itemconfigure(window, width=e.width))
+    canvas.configure(yscrollcommand=bar.set)
+    canvas.bind_all("<MouseWheel>", lambda e: canvas.yview_scroll(int(-e.delta / 120), "units"))
+    canvas.pack(side="left", fill="both", expand=True)
+    bar.pack(side="right", fill="y")
+    return body
+
+
+def header(parent, title, subtitle=""):
+    ttk.Label(parent, text=title, style="Title.TLabel").pack(anchor="w")
+    if subtitle:
+        ttk.Label(parent, text=subtitle, style="Muted.TLabel").pack(anchor="w", pady=(2, 14))
+
+
+def card(parent, **pack):
+    frame = ttk.Frame(parent, style="Card.TFrame", padding=16)
+    frame.pack(fill="x", pady=(0, 12), **pack)
+    return frame
+
+
+def test_walk(app, name, route):
+    """Walk one route in Roblox (3 s after OK) and ask whether it reached the E prompt."""
+    if not messagebox.askokcancel("Test walk", "Click into Roblox, stand at the start point and wait.\n"
+                                  "The walk starts 3 seconds after OK."):
+        return
+    cfg = json.loads(json.dumps(app.cfg))
+    cfg["routes"][name] = route
+    ctx = Context(cfg, log=app.log)
+
+    def run():
+        try:
+            ctx.sleep(3000)
+            ctx.focus()
+            ctx.walk(name)
+        except Exception as err:
+            app.log(f"Walk test failed: {err}")
+            return
+        app.call(lambda: confirm())
+
+    def confirm():
+        ok = messagebox.askyesno("Test walk", "Did your character stop where the E prompt shows?")
+        app.cfg["routes"][name] = route
+        app.cfg["ui"]["routes_ok"][name] = ok
+        config.save(app.cfg)
+        app.refresh_pages()
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def route_text(route):
+    return ", ".join(f"{key} {ms}" for key, ms in route)
+
+
+def parse_route(text):
+    """'s 1900, a 1800' -> [['s', 1900], ['a', 1800]]."""
+    route = []
+    for part in text.split(","):
+        bits = part.split()
+        if len(bits) != 2 or not bits[1].isdigit() or len(bits[0]) > 10:
+            raise ValueError(f"'{part.strip()}' should look like 'w 500' (key, then milliseconds)")
+        route.append([bits[0].lower(), int(bits[1])])
+    if not route:
+        raise ValueError("A walk needs at least one step, like 'w 500'")
+    return route
+
+
+# ---------------------------------------------------------------- Home page
+
+class HomePage(ttk.Frame):
     def __init__(self, parent, app):
-        super().__init__(parent, padding=8)
+        super().__init__(parent, padding=24)
         self.app = app
-        self.paths = [tk.StringVar(), tk.StringVar()]
-        self.ctx = None
-        self.runner = None
-        self.worker = None
-        self.hotkeys = None
+        self.ctx = self.runner = self.worker = self.hotkeys = None
+        self.crashed = False
+        self.strat_paths = []
+        header(self, "TDS Macro", "Pick a strat and press Start.")
 
-        for index, label in enumerate(("Strat 1", "Strat 2 (rotation)")):
-            row = ttk.Frame(self)
-            row.pack(fill="x", pady=2)
-            ttk.Label(row, text=label, width=18).pack(side="left")
-            ttk.Entry(row, textvariable=self.paths[index]).pack(side="left", fill="x", expand=True)
-            ttk.Button(row, text="Browse", command=lambda i=index: self.browse(i)).pack(side="left", padx=2)
-            ttk.Button(row, text="Clear", command=lambda i=index: self.clear(i)).pack(side="left")
+        self.setup_card = ttk.Frame(self, style="Card.TFrame", padding=14)
+        self.setup_text = ttk.Label(self.setup_card, text="", wraplength=520)
+        self.setup_text.pack(side="left", fill="x", expand=True)
+        ttk.Button(self.setup_card, text="Go to Setup", style="Accent.TButton",
+                   command=lambda: app.show("Setup")).pack(side="right")
 
-        self.info = tk.Text(self, height=7, state="disabled", wrap="word")
-        self.info.pack(fill="x", pady=6)
+        strat_card = self.strat_card = card(self)
+        ttk.Label(strat_card, text="Strat", style="Heading.TLabel").pack(anchor="w")
+        row = ttk.Frame(strat_card)
+        row.pack(fill="x", pady=(8, 4))
+        self.strat = tk.StringVar()
+        self.picker = ttk.Combobox(row, textvariable=self.strat, state="readonly", font=(FONT, 11))
+        self.picker.pack(side="left", fill="x", expand=True)
+        self.picker.bind("<<ComboboxSelected>>", lambda _: self.show_info())
+        ttk.Button(row, text="Add strat file...", command=self.add_strat).pack(side="left", padx=(8, 0))
+        self.info = ttk.Label(strat_card, text="", style="Muted.TLabel")
+        self.info.pack(anchor="w")
 
-        controls = ttk.Frame(self)
+        run_card = card(self)
+        controls = ttk.Frame(run_card)
         controls.pack(fill="x")
-        self.rotation = tk.BooleanVar(value=app.cfg["options"]["rotation"])
-        ttk.Checkbutton(controls, text="Rotate strats", variable=self.rotation).pack(side="left")
-        self.dry_run = tk.BooleanVar(value=app.cfg["options"]["dry_run"])
-        ttk.Checkbutton(controls, text="Dry run", variable=self.dry_run).pack(side="left", padx=8)
-        ttk.Label(controls, text="Matches (0 = forever)").pack(side="left")
-        self.matches = tk.IntVar(value=0)
-        ttk.Spinbox(controls, from_=0, to=99999, width=6, textvariable=self.matches).pack(side="left", padx=4)
-        ttk.Button(controls, text="Start", command=self.start).pack(side="left", padx=2)
-        ttk.Button(controls, text="Pause", command=self.pause).pack(side="left", padx=2)
-        ttk.Button(controls, text="Stop", command=self.stop).pack(side="left", padx=2)
-        self.score = ttk.Label(controls, text="")
-        self.score.pack(side="right")
+        self.start_button = ttk.Button(controls, text="▶  Start", style="Big.Accent.TButton", command=self.toggle)
+        self.start_button.pack(side="left")
+        self.pause_button = ttk.Button(controls, text="Pause", command=self.pause, state="disabled")
+        self.pause_button.pack(side="left", padx=10)
+        status = ttk.Frame(run_card)
+        status.pack(fill="x", pady=(14, 0))
+        self.dot = ttk.Label(status, text="●", style="Dot.TLabel", foreground=GRAY)
+        self.dot.pack(side="left")
+        self.status = ttk.Label(status, text="Ready", style="Status.TLabel")
+        self.status.pack(side="left", padx=(6, 0))
+        self.counts = ttk.Label(run_card, text="No matches yet", style="Muted.TLabel")
+        self.counts.pack(anchor="w", pady=(4, 0))
 
-        self.log_box = ScrolledText(self, height=16, state="disabled")
-        self.log_box.pack(fill="both", expand=True, pady=6)
-        self.show_info()
+        toggles = ttk.Frame(self)
+        toggles.pack(fill="x")
+        self.more_button = ttk.Button(toggles, text="More options ▾", command=self.toggle_more)
+        self.more_button.pack(side="left")
+        self.details_button = ttk.Button(toggles, text="Show details ▾", command=self.toggle_details)
+        self.details_button.pack(side="left", padx=8)
+
+        self.more = ttk.Frame(self, style="Card.TFrame", padding=16)
+        self.rotation = tk.BooleanVar(value=app.cfg["options"]["rotation"])
+        rot = ttk.Frame(self.more)
+        rot.pack(fill="x")
+        ttk.Checkbutton(rot, text="Take turns with a second strat:", variable=self.rotation).pack(side="left")
+        self.strat2 = tk.StringVar()
+        self.picker2 = ttk.Combobox(rot, textvariable=self.strat2, state="readonly")
+        self.picker2.pack(side="left", fill="x", expand=True, padx=(8, 0))
+        lim = ttk.Frame(self.more)
+        lim.pack(fill="x", pady=(10, 0))
+        ttk.Label(lim, text="Stop after").pack(side="left")
+        self.matches = tk.IntVar(value=0)
+        ttk.Spinbox(lim, from_=0, to=99999, width=6, textvariable=self.matches).pack(side="left", padx=6)
+        ttk.Label(lim, text="matches (0 = never stop)", style="Muted.TLabel").pack(side="left")
+        self.dry_run = tk.BooleanVar(value=app.cfg["options"]["dry_run"])
+        ttk.Checkbutton(self.more, text="Test run (shows what it would do, no clicks)",
+                        variable=self.dry_run).pack(anchor="w", pady=(10, 0))
+
+        self.log_box = ScrolledText(self, height=12, state="disabled", font=("Consolas", 9), wrap="word")
+        self.refresh()
         self.after(300, self.tick)
 
-    def browse(self, index):
-        path = filedialog.askopenfilename(initialdir=config.STRATS, filetypes=[("Strat", "*.strat"), ("All", "*.*")])
-        if path:
-            self.paths[index].set(path)
-            self.show_info()
+    # ------------------------------------------------ strats
 
-    def clear(self, index):
-        self.paths[index].set("")
+    def refresh(self):
+        self.strat_paths = list_strats()
+        names = [self.title_of(p) for p in self.strat_paths]
+        self.picker.configure(values=names)
+        self.picker2.configure(values=names)
+        if names and self.strat.get() not in names:
+            self.strat.set(names[0])
+        if not names:
+            self.strat.set("")
+            self.picker.set("No strats yet: press 'Add strat file...'")
         self.show_info()
 
-    def load(self):
-        return [S.load(var.get().strip()) for var in self.paths if var.get().strip()]
+    def title_of(self, path):
+        try:
+            return S.load(path).title + ("  (community)" if path.parent.name == "community" else "")
+        except (OSError, S.StratError):
+            return path.stem + "  (broken file)"
+
+    def selected(self, var=None):
+        name = (var or self.strat).get()
+        names = [self.title_of(p) for p in self.strat_paths]
+        return self.strat_paths[names.index(name)] if name in names else None
+
+    def current_strat(self):
+        path = self.selected()
+        try:
+            return S.load(path) if path else None
+        except (OSError, S.StratError):
+            return None
 
     def show_info(self):
-        try:
-            strats = self.load()
-        except (OSError, S.StratError) as err:
-            text = f"Error: {err}"
+        strat = self.current_strat()
+        if strat:
+            towers = ", ".join(strat.required_towers) or "any"
+            self.info.configure(text=f"{strat.map or '?'}  ·  {strat.difficulty or '?'}  ·  Towers: {towers}")
+        else:
+            self.info.configure(text="Strats are .strat files. Get them from the Strats page or a friend.")
+        status = setup_status(self.app.cfg, strat, self.app.tesseract)
+        if status["done"]:
+            self.setup_card.pack_forget()
         else:
             parts = []
-            for strat in strats:
-                warnings = S.unknown_tower_refs(strat)
-                parts.append(
-                    f"{strat.title} by {strat.info.get('author', '?')}\n"
-                    f"  Map: {strat.map}   Mode: {strat.difficulty}   Steps: {len(strat.steps)}\n"
-                    f"  Towers: {', '.join(strat.required_towers) or '-'}   Income: {strat.info.get('income', '-')}"
-                    + (f"\n  Warning: {warnings[0]}" if warnings else "")
-                )
-            text = "\n".join(parts) or "Pick a .strat file."
-        self.info.configure(state="normal")
-        self.info.delete("1.0", "end")
-        self.info.insert("end", text)
-        self.info.configure(state="disabled")
+            if not status["tesseract"]:
+                parts.append("install Tesseract")
+            if status["missing"]:
+                done = len(status["required"]) - len(status["missing"])
+                parts.append(f"take screenshots ({done} of {len(status['required'])} done)")
+            if status["routes"]:
+                parts.append("test the walk to the map board")
+            self.setup_text.configure(text="Finish setup first: " + ", ".join(parts) + ".")
+            self.setup_card.pack(fill="x", pady=(0, 12), before=self.strat_card)
+
+    def add_strat(self):
+        path = filedialog.askopenfilename(title="Add a strat", filetypes=[("Strat", "*.strat"), ("All", "*.*")])
+        if not path or not scan_ok(path):
+            return
+        target = config.STRATS / Path(path).name
+        if Path(path).resolve() != target.resolve():
+            target.write_bytes(Path(path).read_bytes())
+        self.refresh()
+        self.strat.set(self.title_of(target))
+        self.show_info()
+
+    # ------------------------------------------------ running
 
     def running(self):
         return self.worker is not None and self.worker.is_alive()
 
+    def toggle(self):
+        self.stop() if self.running() else self.start()
+
     def start(self):
-        if self.running():
+        paths = [self.selected()]
+        if self.rotation.get() and self.selected(self.strat2):
+            paths.append(self.selected(self.strat2))
+        if not paths[0]:
+            messagebox.showinfo("Pick a strat", "Pick a strat first, or add one with 'Add strat file...'.")
             return
         try:
-            strats = self.load()
-            if not strats:
-                raise S.StratError("Pick at least one strat")
+            strats = [S.load(p) for p in paths]
             recovery.launch_link(self.app.cfg["roblox"]["vip_link"])
         except (OSError, S.StratError, ValueError) as err:
             messagebox.showerror("Cannot start", str(err))
             return
-        for var in self.paths:
-            if var.get().strip() and not scan_ok(var.get().strip()):
-                return
+        if not all(scan_ok(p) for p in paths):
+            return
         dry = self.dry_run.get()
-        dev = devlog.DevLog(self.app.cfg, capture=not dry)
-        self.ctx = Context(self.app.cfg, log=self.app.log, dry_run=dry, dev=dev)
-        self.runner = runner.Runner(self.ctx, strats, self.rotation.get(), self.matches.get())
+        self.ctx = Context(self.app.cfg, log=self.app.log, dry_run=dry, dev=devlog.DevLog(self.app.cfg, capture=not dry))
+        self.runner = runner.Runner(self.ctx, strats, len(strats) > 1, self.matches.get())
         try:
             self.hotkeys = runner.start_hotkeys(self.ctx)
         except Exception as err:
             self.app.log(f"Hotkeys unavailable: {err}")
+        self.crashed = False
         self.worker = threading.Thread(target=self.run_worker, daemon=True)
         self.worker.start()
+        self.start_button.configure(text="■  Stop", style="Stop.TButton")
+        self.pause_button.configure(state="normal")
 
     def run_worker(self):
         try:
             self.runner.run()
         except Exception as err:
+            self.crashed = True
             self.app.log(f"Crashed: {err!r}")
         finally:
             if self.hotkeys:
@@ -264,14 +488,56 @@ class StrategiesTab(ttk.Frame):
             return
         if self.ctx.pause_event.is_set():
             self.ctx.pause_event.clear()
+            self.pause_button.configure(text="Pause")
             self.app.log("Resumed")
         else:
             self.ctx.pause_event.set()
+            self.pause_button.configure(text="Resume")
             self.app.log("Paused")
 
     def stop(self):
         if self.ctx:
             self.ctx.stop_event.set()
+            self.status.configure(text="Stopping...")
+
+    def tick(self):
+        if self.runner:
+            r, ctx = self.runner, self.ctx
+            if self.running():
+                text = PHASES.get(ctx.phase_name, ctx.phase_name.replace("_", " ").capitalize())
+                line = ctx.dev.line
+                if ctx.phase_name == "playing_step" and line:
+                    steps = [s.line for s in r.strat.steps]
+                    if line in steps:
+                        text += f"  ·  step {steps.index(line) + 1} of {len(steps)}"
+                paused = ctx.pause_event.is_set()
+                self.dot.configure(foreground=YELLOW if paused else GREEN)
+                self.status.configure(text="Paused" if paused else text)
+            elif self.start_button.cget("text") != "▶  Start":
+                self.start_button.configure(text="▶  Start", style="Big.Accent.TButton")
+                self.pause_button.configure(text="Pause", state="disabled")
+                self.dot.configure(foreground=RED if self.crashed else GRAY)
+                self.status.configure(text="Stopped with an error (see details)" if self.crashed else "Ready")
+            self.counts.configure(text=f"Matches {r.matches}  ·  Wins {r.wins}  ·  Losses {r.losses}")
+        self.after(300, self.tick)
+
+    # ------------------------------------------------ toggles and log
+
+    def toggle_more(self):
+        if self.more.winfo_ismapped():
+            self.more.pack_forget()
+            self.more_button.configure(text="More options ▾")
+        else:
+            self.more.pack(fill="x", pady=(10, 0), after=self.more_button.master)
+            self.more_button.configure(text="More options ▴")
+
+    def toggle_details(self):
+        if self.log_box.winfo_ismapped():
+            self.log_box.pack_forget()
+            self.details_button.configure(text="Show details ▾")
+        else:
+            self.log_box.pack(fill="both", expand=True, pady=(10, 0))
+            self.details_button.configure(text="Hide details ▴")
 
     def append(self, line):
         self.log_box.configure(state="normal")
@@ -279,17 +545,248 @@ class StrategiesTab(ttk.Frame):
         self.log_box.see("end")
         self.log_box.configure(state="disabled")
 
-    def tick(self):
-        if self.runner:
-            r = self.runner
-            self.score.configure(text=f"Matches {r.matches}  Wins {r.wins}  Losses {r.losses}  [{self.ctx.phase_name}]")
-        self.after(300, self.tick)
+
+# ---------------------------------------------------------------- Setup page
+
+class SetupPage(ttk.Frame):
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.app = app
+        self.show_optional = False
+        self.body = scrollable(self)
+        self.refresh()
+
+    def step(self, number, title, done, text):
+        box = card(self.inner)
+        top = ttk.Frame(box)
+        top.pack(fill="x")
+        ttk.Label(top, text=f"{number}   {title}", style="Heading.TLabel").pack(side="left")
+        ttk.Label(top, text="✓ Done" if done else "To do", foreground=GREEN if done else YELLOW).pack(side="right")
+        ttk.Label(box, text=text, style="Muted.TLabel", wraplength=600, justify="left").pack(anchor="w", pady=(4, 10))
+        return box
+
+    def refresh(self):
+        for child in self.body.winfo_children():
+            child.destroy()
+        self.inner = ttk.Frame(self.body, padding=24)
+        self.inner.pack(fill="both", expand=True)
+        header(self.inner, "Setup", "Do these once. Each step ticks off when it is done.")
+        app = self.app
+        strat = app.home.current_strat()
+        status = setup_status(app.cfg, strat, app.tesseract)
+
+        box = self.step(1, "Install Tesseract OCR", status["tesseract"],
+                        "The macro reads wave numbers and map names with it.")
+        row = ttk.Frame(box)
+        row.pack(anchor="w")
+        ttk.Button(row, text="Download", command=lambda: webbrowser.open(launcher.TESSERACT_DOWNLOAD)).pack(side="left")
+        ttk.Button(row, text="Check again", command=self.recheck).pack(side="left", padx=8)
+
+        box = self.step(2, "Take screenshots", not status["missing"],
+                        "Open Roblox at the screen where the button shows, press Capture, then drag a box around it.")
+        names = dict(TEMPLATES)
+        for name in status["required"]:
+            what = names.get(name) or f"'{name.split('/')[1][:-4]}' button in the mode list"
+            self.capture_row(box, name, what)
+        if strat and strat.map:
+            self.capture_row(box, f"maps/{strat.map}.png", f"{strat.map} card in the map list (optional)")
+        toggle = ttk.Button(box, text=("Hide" if self.show_optional else "Show") + " optional screenshots",
+                            command=self.toggle_optional)
+        toggle.pack(anchor="w", pady=(10, 0))
+        if self.show_optional:
+            for name, what in TEMPLATES:
+                if name not in REQUIRED:
+                    self.capture_row(box, name, what)
+
+        box = self.step(3, "Teach the walk to the map board", not status["routes"],
+                        "Times are in milliseconds per key, like 's 1900, a 1800'. Press Test walk in the lobby "
+                        "and adjust until your character stops at the E prompt.")
+        for name, what in ROUTES.items():
+            self.route_row(box, name, what)
+
+        box = self.step(4, "Screen areas (optional)", all(app.cfg["ui"]["regions_set"].get(r) for r in REGIONS),
+                        "Show the macro where to read text. Press Pick, then drag a box over the area in Roblox.")
+        for name, what in REGIONS.items():
+            row = ttk.Frame(box)
+            row.pack(fill="x", pady=2)
+            done = app.cfg["ui"]["regions_set"].get(name)
+            ttk.Label(row, text="✓" if done else "○", foreground=GREEN if done else GRAY, width=2).pack(side="left")
+            ttk.Label(row, text=what).pack(side="left")
+            ttk.Button(row, text="Pick", command=lambda n=name: self.pick_region(n)).pack(side="right")
+        restyle(self, PALETTE[app.cfg["ui"]["theme"]])
+
+    def capture_row(self, box, name, what):
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=2)
+        done = (config.TEMPLATES / name).exists()
+        ttk.Label(row, text="✓" if done else "○", foreground=GREEN if done else GRAY, width=2).pack(side="left")
+        ttk.Label(row, text=what).pack(side="left")
+        ttk.Label(row, text=name, style="Muted.TLabel").pack(side="left", padx=8)
+        ttk.Button(row, text="Retake" if done else "Capture",
+                   command=lambda: capture_template(self.winfo_toplevel(), name, lambda _: self.app.refresh_pages())
+                   ).pack(side="right")
+
+    def route_row(self, box, name, what):
+        ttk.Label(box, text=what).pack(anchor="w", pady=(6, 2))
+        row = ttk.Frame(box)
+        row.pack(fill="x")
+        ok = self.app.cfg["ui"]["routes_ok"].get(name)
+        ttk.Label(row, text="✓" if ok else "○", foreground=GREEN if ok else GRAY, width=2).pack(side="left")
+        text = tk.StringVar(value=route_text(self.app.cfg["routes"][name]))
+        ttk.Entry(row, textvariable=text, width=36).pack(side="left")
+
+        def test():
+            try:
+                route = parse_route(text.get())
+            except ValueError as err:
+                messagebox.showerror("Walk", str(err))
+                return
+            test_walk(self.app, name, route)
+        ttk.Button(row, text="Test walk", command=test).pack(side="left", padx=8)
+
+    def pick_region(self, name):
+        def done(box):
+            try:
+                self.app.cfg["regions"][name] = box_to_fraction(box)
+            except Exception as err:
+                messagebox.showerror("Screen area", f"Open Roblox first: {err}")
+                return
+            self.app.cfg["ui"]["regions_set"][name] = True
+            config.save(self.app.cfg)
+            self.refresh()
+        drag_box(self.winfo_toplevel(), done)
+
+    def recheck(self):
+        self.app.tesseract = launcher.tesseract_ok()
+        self.app.refresh_pages()
+
+    def toggle_optional(self):
+        self.show_optional = not self.show_optional
+        self.refresh()
+
+
+# ---------------------------------------------------------------- Settings page
+
+class SettingsPage(ttk.Frame):
+    KEYS = [("upgrade", "Upgrade tower"), ("sell", "Sell tower"), ("cancel", "Cancel placement")]
+
+    def __init__(self, parent, app):
+        super().__init__(parent)
+        self.app = app
+        cfg = app.cfg
+        body = ttk.Frame(scrollable(self), padding=24)
+        body.pack(fill="both", expand=True)
+        header(body, "Settings", "Changes apply when you press Save.")
+
+        box = card(body)
+        ttk.Label(box, text="Look", style="Heading.TLabel").pack(anchor="w", pady=(0, 6))
+        self.theme = tk.StringVar(value=cfg["ui"]["theme"])
+        row = ttk.Frame(box)
+        row.pack(anchor="w")
+        for value, label in (("dark", "Dark"), ("light", "Light")):
+            ttk.Radiobutton(row, text=label, value=value, variable=self.theme,
+                            command=lambda: app.set_theme(self.theme.get())).pack(side="left", padx=(0, 16))
+
+        box = card(body)
+        ttk.Label(box, text="Keys", style="Heading.TLabel").pack(anchor="w", pady=(0, 6))
+        self.keys = {}
+        grid = ttk.Frame(box)
+        grid.pack(anchor="w")
+        rows = [(("keys", k), label, cfg["keys"][k]) for k, label in self.KEYS]
+        rows += [(("hotkeys", "stop"), "Stop the macro", cfg["hotkeys"]["stop"]),
+                 (("hotkeys", "pause"), "Pause / resume", cfg["hotkeys"]["pause"])]
+        for i, (path, label, value) in enumerate(rows):
+            ttk.Label(grid, text=label).grid(row=i, column=0, sticky="w", pady=3)
+            var = tk.StringVar(value=value)
+            ttk.Entry(grid, textvariable=var, width=10).grid(row=i, column=1, sticky="w", padx=12)
+            self.keys[path] = var
+
+        box = card(body)
+        ttk.Label(box, text="After each match", style="Heading.TLabel").pack(anchor="w", pady=(0, 6))
+        self.flags = {}
+        for name, label in (("use_restart", "Press Restart when playing the same strat again"),
+                            ("use_play_again", "Otherwise press Play Again"),
+                            ("check_map", "Check the map name when a match starts"),
+                            ("auto_equip", "Equip the strat's towers automatically"),
+                            ("collect_rewards", "Claim playtime rewards in the lobby")):
+            var = tk.BooleanVar(value=cfg["options"][name])
+            ttk.Checkbutton(box, text=label, variable=var).pack(anchor="w", pady=1)
+            self.flags[name] = var
+
+        box = card(body)
+        ttk.Label(box, text="Online", style="Heading.TLabel").pack(anchor="w", pady=(0, 6))
+        ttk.Label(box, text="VIP server link (leave empty for public servers)").pack(anchor="w")
+        self.vip = tk.StringVar(value=cfg["roblox"]["vip_link"])
+        ttk.Entry(box, textvariable=self.vip).pack(fill="x", pady=(2, 10))
+        ttk.Label(box, text="Discord webhook (posts each match result)").pack(anchor="w")
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=(2, 0))
+        self.webhook = tk.StringVar(value=cfg["webhook"]["url"])
+        ttk.Entry(row, textvariable=self.webhook, show="•").pack(side="left", fill="x", expand=True)
+        ttk.Button(row, text="Send test", command=self.test_webhook).pack(side="left", padx=(8, 0))
+        self.shot = tk.BooleanVar(value=cfg["webhook"]["screenshot"])
+        ttk.Checkbutton(box, text="Attach a screenshot", variable=self.shot).pack(anchor="w", pady=(6, 0))
+
+        box = card(body)
+        ttk.Label(box, text="Party", style="Heading.TLabel").pack(anchor="w", pady=(0, 6))
+        self.party = tk.BooleanVar(value=cfg["party"]["enabled"])
+        ttk.Checkbutton(box, text="Play with friends", variable=self.party).pack(anchor="w")
+        row = ttk.Frame(box)
+        row.pack(fill="x", pady=(6, 0))
+        self.role = tk.StringVar(value=cfg["party"]["role"])
+        ttk.Combobox(row, textvariable=self.role, values=["Host", "Member"], state="readonly", width=9).pack(side="left")
+        self.members = tk.StringVar(value=cfg["party"]["members"])
+        ttk.Label(row, text="Friends to invite (host):").pack(side="left", padx=(12, 6))
+        ttk.Entry(row, textvariable=self.members).pack(side="left", fill="x", expand=True)
+
+        box = card(body)
+        self.advanced = tk.BooleanVar(value=cfg["ui"]["advanced"])
+        ttk.Checkbutton(box, text="Show advanced pages (Developer, Moderation, Stats, All settings)",
+                        variable=self.advanced).pack(anchor="w")
+
+        ttk.Button(body, text="Save", style="Accent.TButton", command=self.save).pack(anchor="w", pady=(4, 0))
+
+    def save(self):
+        vip = self.vip.get().strip()
+        try:
+            recovery.launch_link(vip)
+        except ValueError as err:
+            messagebox.showerror("VIP server link", str(err))
+            return
+        cfg = self.app.cfg
+        for (group, key), var in self.keys.items():
+            value = var.get().strip().lower()
+            if not value:
+                messagebox.showerror("Keys", "Every key needs a value.")
+                return
+            cfg[group][key] = value
+        for name, var in self.flags.items():
+            cfg["options"][name] = var.get()
+        cfg["roblox"]["vip_link"] = vip
+        cfg["webhook"] = {"url": self.webhook.get().strip(), "screenshot": self.shot.get()}
+        cfg["party"] = {"enabled": self.party.get(), "role": self.role.get(), "members": self.members.get()}
+        cfg["ui"]["theme"] = self.theme.get()
+        cfg["ui"]["advanced"] = self.advanced.get()
+        config.save(cfg)
+        self.app.build_menu()
+        messagebox.showinfo("Settings", "Saved")
+
+    def test_webhook(self):
+        cfg = json.loads(json.dumps(self.app.cfg))
+        cfg["webhook"]["url"] = self.webhook.get().strip()
+        if not cfg["webhook"]["url"]:
+            messagebox.showinfo("Discord", "Paste a webhook link first.")
+            return
+        error = runner.send_webhook(cfg, "TDS Macro test message")
+        (messagebox.showerror if error else messagebox.showinfo)("Discord", error or "Sent")
 
 
 # ---------------------------------------------------------------- Record tab
 
 class RecordTab(ttk.Frame):
-    FLAGS = ["autoSkip", "autoChain", "autoCaravan", "autoDropTheBeat", "abilitySpam", "moveEnabled"]
+    FLAGS = [("autoSkip", "Auto skip waves"), ("autoChain", "Commander chain"), ("autoCaravan", "Caravan"),
+             ("autoDropTheBeat", "DJ drop the beat"), ("abilitySpam", "Use all abilities"),
+             ("moveEnabled", "Move camera at start")]
 
     def __init__(self, parent, app):
         super().__init__(parent, padding=8)
@@ -316,22 +813,25 @@ class RecordTab(ttk.Frame):
         form.columnconfigure(3, weight=1)
 
         flags = ttk.Frame(self)
-        flags.pack(fill="x", pady=6)
+        flags.pack(fill="x", pady=8)
         self.flags = {}
-        for name in self.FLAGS:
+        for i, (name, label) in enumerate(self.FLAGS):
             var = tk.BooleanVar(value=name == "autoSkip")
-            ttk.Checkbutton(flags, text=name, variable=var).pack(side="left", padx=4)
+            ttk.Checkbutton(flags, text=label, variable=var).grid(row=i // 3, column=i % 3, sticky="w", padx=(0, 18), pady=2)
             self.flags[name] = var
 
         buttons = ttk.Frame(self)
         buttons.pack(fill="x")
-        ttk.Button(buttons, text="Start recording", command=self.start).pack(side="left")
+        ttk.Button(buttons, text="Start recording", style="Accent.TButton", command=self.start).pack(side="left")
         ttk.Button(buttons, text="Stop and save", command=self.finish).pack(side="left", padx=4)
         keys = app.cfg["record_keys"]
-        ttk.Label(self, text="Hotkeys: " + "   ".join(f"{k} {v}" for k, v in keys.items())).pack(anchor="w", pady=4)
-
-        self.steps = tk.Listbox(self, height=14)
-        self.steps.pack(fill="both", expand=True, pady=6)
+        help_text = (f"While recording: pick a tower with its number key, hover the spot and press {keys['place']} to place.  "
+                     f"Hover a tower: {keys['upgrade']} upgrade, {keys['sell']} sell, {keys['targets']} save its target.  "
+                     f"{keys['autoskip']} toggles auto skip. {keys['stop']} finishes.")
+        ttk.Label(self, text=help_text, style="Muted.TLabel", wraplength=700, justify="left").pack(anchor="w", pady=8)
+        ttk.Label(self, text="Recorded steps").pack(anchor="w")
+        self.steps = tk.Listbox(self, height=8)
+        self.steps.pack(fill="both", expand=True, pady=(4, 0))
 
     def start(self):
         if self.recorder:
@@ -554,90 +1054,6 @@ class SettingsTab(ttk.Frame):
             messagebox.showerror("Template", "Use a relative .png name inside templates/.")
             return
         capture_template(self.winfo_toplevel(), name, lambda path: self.app.log(f"Saved {path}"))
-
-
-# ---------------------------------------------------------------- Discord tab
-
-class DiscordTab(ttk.Frame):
-    def __init__(self, parent, app):
-        super().__init__(parent, padding=8)
-        self.app = app
-        ttk.Label(self, text="Webhook URL").pack(anchor="w")
-        self.url = tk.StringVar(value=app.cfg["webhook"]["url"])
-        ttk.Entry(self, textvariable=self.url, width=80, show="*").pack(fill="x")
-        self.screenshot = tk.BooleanVar(value=app.cfg["webhook"]["screenshot"])
-        ttk.Checkbutton(self, text="Attach a screenshot after each match", variable=self.screenshot).pack(anchor="w", pady=4)
-        row = ttk.Frame(self)
-        row.pack(anchor="w", pady=6)
-        ttk.Button(row, text="Save", command=self.save).pack(side="left")
-        ttk.Button(row, text="Send test", command=self.test).pack(side="left", padx=4)
-        ttk.Label(self, text="Keep the webhook URL private. Anyone with it can post to your channel.").pack(anchor="w")
-
-    def save(self):
-        self.app.cfg["webhook"] = {"url": self.url.get().strip(), "screenshot": self.screenshot.get()}
-        config.save(self.app.cfg)
-        messagebox.showinfo("Discord", "Saved")
-
-    def test(self):
-        cfg = json.loads(json.dumps(self.app.cfg))
-        cfg["webhook"]["url"] = self.url.get().strip()
-        if not cfg["webhook"]["url"]:
-            messagebox.showwarning("Discord", "Enter a webhook URL first.")
-            return
-        error = runner.send_webhook(cfg, "TDS Macro test message")
-        if error:
-            messagebox.showerror("Discord", error)
-        else:
-            messagebox.showinfo("Discord", "Sent")
-
-
-# ---------------------------------------------------------------- Extras tab
-
-class ExtrasTab(ttk.Frame):
-    def __init__(self, parent, app):
-        super().__init__(parent, padding=8)
-        self.app = app
-        options, party = app.cfg["options"], app.cfg["party"]
-        self.flags = {}
-        for name, label in (("use_restart", "Click Restart after a match (same strat)"),
-                            ("use_play_again", "Click Play Again after a match"),
-                            ("check_map", "Check the map name when a match loads"),
-                            ("auto_equip", "Auto equip required towers (verify your hotbar)"),
-                            ("collect_rewards", "Claim playtime rewards in the main lobby")):
-            var = tk.BooleanVar(value=options[name])
-            ttk.Checkbutton(self, text=label, variable=var).pack(anchor="w")
-            self.flags[name] = var
-
-        ttk.Label(self, text="VIP server link (empty = public server)", font=("", 10, "bold")).pack(anchor="w", pady=(12, 0))
-        self.vip = tk.StringVar(value=app.cfg["roblox"]["vip_link"])
-        ttk.Entry(self, textvariable=self.vip, width=80).pack(fill="x")
-
-        ttk.Label(self, text="Party", font=("", 10, "bold")).pack(anchor="w", pady=(12, 0))
-        self.party = tk.BooleanVar(value=party["enabled"])
-        ttk.Checkbutton(self, text="Play in a party", variable=self.party).pack(anchor="w")
-        row = ttk.Frame(self)
-        row.pack(anchor="w")
-        ttk.Label(row, text="Role").pack(side="left")
-        self.role = tk.StringVar(value=party["role"])
-        ttk.Combobox(row, textvariable=self.role, values=["Host", "Member"], state="readonly", width=10).pack(side="left", padx=4)
-        ttk.Label(row, text="Members (host only, comma separated)").pack(side="left", padx=(12, 4))
-        self.members = tk.StringVar(value=party["members"])
-        ttk.Entry(row, textvariable=self.members, width=40).pack(side="left")
-
-        ttk.Button(self, text="Save", command=self.save).pack(anchor="w", pady=12)
-
-    def save(self):
-        try:
-            recovery.launch_link(self.vip.get())
-        except ValueError as err:
-            messagebox.showerror("VIP link", str(err))
-            return
-        for name, var in self.flags.items():
-            self.app.cfg["options"][name] = var.get()
-        self.app.cfg["roblox"]["vip_link"] = self.vip.get().strip()
-        self.app.cfg["party"] = {"enabled": self.party.get(), "role": self.role.get(), "members": self.members.get()}
-        config.save(self.app.cfg)
-        messagebox.showinfo("Extras", "Saved")
 
 
 # ---------------------------------------------------------------- Developer tab
@@ -1345,39 +1761,152 @@ class StatsTab(ttk.Frame):
 # ---------------------------------------------------------------- app
 
 class App(tk.Tk):
+    MAIN = [("Home", "⌂   Home"), ("Strats", "☰   Strats"), ("Setup", "✓   Setup"), ("Settings", "⚙   Settings")]
+    ADVANCED = [("Developer", "Developer"), ("Moderation", "Moderation"), ("Stats", "Stats"),
+                ("All settings", "All settings")]
+
     def __init__(self):
         super().__init__()
         self.title("TDS Macro")
-        self.geometry("900x680")
+        self.geometry("1000x720")
+        self.minsize(840, 600)
         self.cfg = config.load()
         config.STRATS.mkdir(exist_ok=True)
         config.TEMPLATES.mkdir(exist_ok=True)
         self.calls = queue.Queue()
+        self.tesseract = launcher.tesseract_ok()
+        apply_theme(self, self.cfg["ui"]["theme"])
 
-        tabs = ttk.Notebook(self)
-        tabs.pack(fill="both", expand=True)
-        self.strategies = StrategiesTab(tabs, self)
-        tabs.add(self.strategies, text="Strategies")
-        tabs.add(RecordTab(tabs, self), text="Record")
-        tabs.add(SettingsTab(tabs, self), text="Settings")
-        tabs.add(DiscordTab(tabs, self), text="Discord")
-        tabs.add(ExtrasTab(tabs, self), text="Extras")
-        tabs.add(DeveloperTab(tabs, self), text="Developer")
-        tabs.add(CommunityTab(tabs, self), text="Community")
-        tabs.add(ModerationTab(tabs, self), text="Moderation")
-        stats = StatsTab(tabs)
-        tabs.add(stats, text="Stats")
-        tabs.bind("<<NotebookTabChanged>>", lambda _: stats.refresh())
+        self.menu = tk.Frame(self, width=200)
+        self.menu.pack(side="left", fill="y")
+        self.menu.pack_propagate(False)
+        ttk.Separator(self, orient="vertical").pack(side="left", fill="y")
+        self.area = ttk.Frame(self)
+        self.area.pack(side="left", fill="both", expand=True)
+        self.page = tk.StringVar(value="Home")
+        self.pages = {}
+        self.current = None
+        self.home = self.page_for("Home")  # built first: the log goes here
+        self.build_menu()
+        self.show("Home")
         self.after(100, self.drain)
         if config.LOAD_WARNING:
             self.after(200, lambda: messagebox.showwarning("Settings reset", config.LOAD_WARNING))
+
+    # ------------------------------------------------ pages
+
+    def wrapped(self, parent, title, subtitle, make):
+        frame = ttk.Frame(parent, padding=24)
+        header(frame, title, subtitle)
+        make(frame).pack(fill="both", expand=True)
+        return frame
+
+    def build_page(self, name, parent):
+        if name == "Home":
+            return HomePage(parent, self)
+        if name == "Setup":
+            return SetupPage(parent, self)
+        if name == "Settings":
+            return SettingsPage(parent, self)
+        if name == "Strats":
+            def tabs(frame):
+                notebook = ttk.Notebook(frame)
+                notebook.add(RecordTab(notebook, self), text="Record a strat")
+                notebook.add(CommunityTab(notebook, self), text="Community strats")
+                return notebook
+            return self.wrapped(parent, "Strats", "Record your own strats or get them from other players.", tabs)
+        makers = {
+            "Developer": ("Record what the macro sees, auto-tune it and share logs.", lambda f: DeveloperTab(f, self)),
+            "Moderation": ("Review and moderate community uploads.", lambda f: ModerationTab(f, self)),
+            "Stats": ("Wins, losses and match times.", lambda f: StatsTab(f)),
+            "All settings": ("Every option, for fine-tuning.", lambda f: SettingsTab(f, self)),
+        }
+        subtitle, make = makers[name]
+        return self.wrapped(parent, name, subtitle, make)
+
+    def page_for(self, name):
+        if name not in self.pages:
+            self.pages[name] = self.build_page(name, self.area)
+            restyle(self.pages[name], PALETTE[self.cfg["ui"]["theme"]])
+        return self.pages[name]
+
+    def show(self, name):
+        page = self.page_for(name)
+        if self.current is not None and self.current is not page:
+            self.current.pack_forget()
+        page.pack(fill="both", expand=True)
+        self.current = page
+        self.page.set(name)
+        self.highlight_menu()
+        if name in ("Home", "Setup"):
+            page.refresh()
+
+    def build_menu(self):
+        colors = PALETTE[self.cfg["ui"]["theme"]]
+        self.menu.configure(bg=colors["menu"])
+        for child in self.menu.winfo_children():
+            child.destroy()
+        tk.Label(self.menu, text="TDS Macro", font=(FONT, 14, "bold"), bg=colors["menu"], fg=colors["fg"],
+                 anchor="w").pack(fill="x", padx=18, pady=(20, 18))
+        items = list(self.MAIN)
+        if self.cfg["ui"]["advanced"]:
+            items += [None] + list(self.ADVANCED)
+        self.menu_items = {}
+        for item in items:
+            if item is None:
+                tk.Label(self.menu, text="ADVANCED", font=(FONT, 8, "bold"), bg=colors["menu"], fg=colors["muted"],
+                         anchor="w").pack(fill="x", padx=18, pady=(18, 4))
+                continue
+            name, label = item
+            row = tk.Frame(self.menu, bg=colors["menu"], cursor="hand2")
+            row.pack(fill="x", padx=8, pady=1)
+            bar = tk.Frame(row, width=3, bg=colors["menu"])
+            bar.pack(side="left", fill="y", pady=6)
+            text = tk.Label(row, text=label, font=(FONT, 11), bg=colors["menu"], fg=colors["fg"], anchor="w",
+                            padx=12, pady=8, cursor="hand2")
+            text.pack(side="left", fill="x", expand=True)
+            for widget in (row, text, bar):
+                widget.bind("<Button-1>", lambda _, n=name: self.show(n))
+            self.menu_items[name] = (row, bar, text)
+        if not self.cfg["ui"]["advanced"] and self.page.get() in dict(self.ADVANCED):
+            self.show("Home")
+        self.highlight_menu()
+
+    def highlight_menu(self):
+        colors = PALETTE[self.cfg["ui"]["theme"]]
+        for name, (row, bar, text) in getattr(self, "menu_items", {}).items():
+            on = name == self.page.get()
+            bg = colors["menu_on"] if on else colors["menu"]
+            row.configure(bg=bg)
+            text.configure(bg=bg, font=(FONT, 11, "bold" if on else "normal"))
+            bar.configure(bg=colors["accent"] if on else bg)
+
+    def set_theme(self, theme):
+        self.cfg["ui"]["theme"] = theme
+        config.save(self.cfg)
+        apply_theme(self, theme)
+        self.build_menu()
+
+    def refresh_pages(self):
+        for name in ("Home", "Setup"):
+            if name in self.pages:
+                self.pages[name].refresh()
+
+    def open_all(self):
+        """Build and show every page once (exe self-test)."""
+        for name, _ in self.MAIN + self.ADVANCED:
+            self.show(name)
+            self.update()
+        self.show("Home")
+
+    # ------------------------------------------------ threads
 
     def call(self, fn):
         """Run fn on the tkinter thread. Safe from any thread."""
         self.calls.put(fn)
 
     def log(self, line):
-        self.call(lambda: self.strategies.append(line))
+        self.call(lambda: self.home.append(line))
 
     def ask(self, prompt):
         """Ask the user from a worker thread and wait for the answer."""

@@ -10,7 +10,7 @@ It uses mouse clicks, key presses and screenshots only. Automating Roblox breaks
 1. Open the repo's **Releases** page on GitHub and download `TDS-Macro-windows.zip` from the newest build.
 2. Unzip it into its own folder, for example `Documents\TDS Macro`. Your settings, strats, templates and logs are saved next to the exe.
 3. Install Tesseract OCR from https://github.com/UB-Mannheim/tesseract/wiki (the macro offers to open this page if it is missing).
-4. Double-click `TDS Macro.exe`. Windows SmartScreen warns because the exe is not signed: press **More info**, then **Run anyway**.
+4. Double-click `TDS Macro.exe`, open **Setup** in the side menu and follow the steps, then go back to **Home**, pick a strat and press **Start**. Windows SmartScreen warns because the exe is not signed: press **More info**, then **Run anyway**.
 
 A new exe is built automatically whenever the code changes (GitHub Actions, `build-exe` workflow). If the app fails to start, the error is saved to `launcher-error.log` next to the exe.
 

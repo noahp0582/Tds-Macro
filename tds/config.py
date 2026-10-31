@@ -117,6 +117,7 @@ DEFAULTS = {
         "block_token": "",  # fine-grained, only "Block another user" (for real account blocks)
         "trusted_ids": [],  # uploader IDs whose images skip the image scan
     },
+    "ui": {"theme": "dark", "advanced": False, "routes_ok": {}, "regions_set": {}},
 }
 
 

@@ -36,6 +36,7 @@ def self_test(app):
 
     for name in SELF_TEST_MODULES:
         importlib.import_module(name)
+    app.open_all()  # a page that fails to build fails the exe build
     app.after(1500, app.destroy)
     app.mainloop()
     print("self-test ok")
