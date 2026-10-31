@@ -1,7 +1,6 @@
 """Play one match from a strat, detect the result, and pick how to continue.
 
-Templates: victory.png, defeat.png, restart.png, play_again.png,
-revive.png (revive ticket prompt), cancel.png (its cancel button).
+What each screenshot name means, and its words: config.DETECTABLES.
 """
 
 import time

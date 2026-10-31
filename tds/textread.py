@@ -36,10 +36,6 @@ def backend():
         return None
 
 
-def available():
-    return backend() is not None
-
-
 last_error = None  # the newest text-reader failure, shown by the exe self-test and the log
 
 

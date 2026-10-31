@@ -11,6 +11,7 @@ import time
 from .context import NeedRecovery, Stopped
 
 BEAT_INTERVAL_S = 10
+SKIP_EVERY_S = 2  # without a skip screenshot each check reads the screen; a wave skipped 2 s later is fine
 
 
 class AbilityLoop:
@@ -25,7 +26,7 @@ class AbilityLoop:
         self.chain_every = strat.number("chainInterval", 10)
         self.caravan_every = strat.number("caravanInterval", 20)
         self.done = threading.Event()
-        self.last = {"chain": 0.0, "caravan": 0.0, "beat": 0.0}
+        self.last = {"chain": 0.0, "caravan": 0.0, "beat": 0.0, "skip": 0.0}
         self.thread = threading.Thread(target=self._run, daemon=True)
 
     def start(self):
@@ -56,7 +57,7 @@ class AbilityLoop:
         ctx, state = self.ctx, self.state
         while not self.done.wait(0.5):
             try:
-                if state.autoskip and not ctx.dry_run:
+                if state.autoskip and not ctx.dry_run and self.due("skip", SKIP_EVERY_S):
                     skip = ctx.find("skip.png")
                     if skip and ctx.lock.acquire(timeout=0.5):
                         try:

@@ -44,12 +44,17 @@ def launch_link(vip_link=""):
     raise ValueError("VIP link not recognized. Copy it from the server's Share button")
 
 
+DISCONNECT_EVERY_S = 10
+DISCONNECT_AREA = [0.2, 0.2, 0.6, 0.6]  # Roblox shows its disconnect dialog in the middle
+
+
 class Watchdog:
     def __init__(self, ctx, interval_s=2):
         self.ctx = ctx
         self.interval_s = interval_s
         self.done = threading.Event()
         self.last_rect = None
+        self.last_disconnect_check = 0.0
         self.thread = threading.Thread(target=self._run, daemon=True, name="watchdog")
 
     def start(self):
@@ -76,8 +81,10 @@ class Watchdog:
         try:
             if ctx.phase_expired():
                 ctx.request_recovery(f"Phase '{ctx.phase_name}' timed out")
-            elif ctx.find("disconnected.png"):
-                ctx.request_recovery("Disconnected")
+            elif time.time() - self.last_disconnect_check >= DISCONNECT_EVERY_S:
+                self.last_disconnect_check = time.time()
+                if ctx.find("disconnected.png", DISCONNECT_AREA):
+                    ctx.request_recovery("Disconnected")
             if ctx.dev.enabled:
                 rect = ctx.client()
                 if rect != self.last_rect:

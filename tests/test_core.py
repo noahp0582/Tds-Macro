@@ -333,3 +333,66 @@ def test_pending_switch_at_match_limit_is_reported(monkeypatch):
                                              run.switch_strat(other) if kind == "result" else None))
     run.run()
     assert ("switch_dropped", {"strat": other.title}) in events
+
+
+# ---------------------------------------------------------------- audit fixes 3 to 10
+
+def test_watchdog_checks_disconnect_rarely_and_only_in_the_middle(monkeypatch):
+    ctx = Context(config.load("/nonexistent"))
+    ctx.phase("step")
+    calls = []
+    monkeypatch.setattr(ctx, "find", lambda name, area=None, confidence=None: calls.append((name, area)))
+    dog = recovery.Watchdog(ctx)
+    clock = {"t": 1000.0}
+    monkeypatch.setattr(recovery.time, "time", lambda: clock["t"])
+    for _ in range(5):  # five ticks 2 s apart: one disconnect check
+        dog.tick(elapsed=2)
+        clock["t"] += 2
+    assert calls == [("disconnected.png", recovery.DISCONNECT_AREA)]
+    dog.tick(elapsed=2)
+    assert len(calls) == 2
+
+
+def test_settings_save_leaves_no_temp_file(tmp_path):
+    path = tmp_path / "settings.json"
+    cfg = config.load("/nonexistent")
+    cfg["vip_link"] = "x"
+    config.save(cfg, path)
+    config.save(cfg, path)  # replaces an existing file too
+    assert config.load(path)["vip_link"] == "x"
+    assert [p.name for p in tmp_path.iterdir()] == ["settings.json"]
+
+
+def test_claim_rewards_clicks_each_claim_and_stops(monkeypatch):
+    from tds import extras, vision
+
+    ctx = Context(config.load("/nonexistent"), log=lambda _: None)
+    monkeypatch.setattr(ctx, "sleep", lambda ms: None)
+    clicks = []
+    monkeypatch.setattr(ctx, "click_match", lambda match: clicks.append(match))
+    left = {"n": 3}
+
+    def find(name, area=None, confidence=None):
+        if name == "rewards.png":
+            return vision.Match(1, 1, 1.0)
+        if name == "claim.png" and left["n"]:
+            left["n"] -= 1
+            return vision.Match(2, 2, 1.0)
+        return None
+
+    monkeypatch.setattr(ctx, "find", find)
+    assert extras.claim_rewards(ctx)
+    assert len(clicks) == 4  # the rewards button, then three claims
+    left["n"] = 99  # a claimed button that keeps matching
+    clicks.clear()
+    extras.claim_rewards(ctx)
+    assert len(clicks) == 1 + extras.MAX_CLAIMS
+
+
+def test_detectables_feed_setup_and_words():
+    names = [name for name, _, _ in config.DETECTABLES]
+    assert len(names) == len(set(names))
+    targets = config.DEFAULTS["text_targets"]
+    assert targets["rewards.png"] == ["rewards"] and targets["inventory.png"] == ["inventory"]
+    assert "e_prompt.png" not in targets and "tower_menu.png" not in targets  # screenshot only
+    assert config.DEFAULTS["record_keys"]["place"] == "<ctrl>+f"

@@ -23,44 +23,7 @@ from tds.context import Context
 from tds.recorder import Recorder
 
 MODES = ["Easy", "Casual", "Intermediate", "Molten", "Fallen", "Hardcore", "Voidcore"]
-TEMPLATES = [
-    ("play.png", "Main lobby Play button"),
-    ("ready.png", "Ready button in the in-game lobby"),
-    ("e_prompt.png", "The E interaction prompt"),
-    ("map_search.png", "Search box in the map menu"),
-    ("veto.png", "Veto button (map already in rotation)"),
-    ("victory.png", "Victory screen text"),
-    ("defeat.png", "Defeat screen text"),
-    ("restart.png", "Restart button on the end screen"),
-    ("play_again.png", "Play Again button on the end screen"),
-    ("revive.png", "Revive ticket prompt"),
-    ("cancel.png", "Cancel button on the revive prompt"),
-    ("disconnected.png", "Roblox disconnect dialog"),
-    ("skip.png", "Skip wave button"),
-    ("tower_menu.png", "Any part of the open tower panel"),
-    ("upgrade_ready.png", "Upgrade button when affordable"),
-    ("max_level.png", "Tower panel when fully upgraded"),
-    ("sell.png", "Sell button"),
-    ("target_button.png", "Targeting button in the tower panel"),
-    ("cannot_place.png", "'Cannot place here' message"),
-    ("get_more.png", "'Not enough money' prompt"),
-    ("hologram_cooldown.png", "Hologram cooldown message"),
-    ("ability_cooldown.png", "Ability cooldown message"),
-    ("modifiers.png", "Modifiers button (optional)"),
-    ("modifier_search.png", "Modifier search box (optional)"),
-    ("modifiers_done.png", "Modifier confirm button (optional)"),
-    ("inventory.png", "Inventory button (auto equip)"),
-    ("inventory_search.png", "Inventory search box (auto equip)"),
-    ("equip.png", "Equip button (auto equip)"),
-    ("close.png", "Close button for menus"),
-    ("party.png", "Party button (party host)"),
-    ("party_name_box.png", "Party player name box"),
-    ("party_invite.png", "Party invite button"),
-    ("accept_invite.png", "Accept invite button (party member)"),
-    ("rewards.png", "Playtime rewards button"),
-    ("claim.png", "Claim button in rewards"),
-    ("close_rewards.png", "Close button in rewards"),
-]
+TEMPLATES = [(name, what) for name, what, _ in config.DETECTABLES]
 
 
 def scan_ok(path, trusted=False):

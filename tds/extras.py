@@ -3,12 +3,10 @@
 These depend on TDS menus that change often. Each one logs and returns False when a
 template is missing, so the run continues without it.
 
-Templates:
-  inventory.png, inventory_search.png, equip.png, close.png    tower inventory
-  party.png, party_name_box.png, party_invite.png              party host
-  accept_invite.png                                            party member
-  rewards.png, claim.png, close_rewards.png                    playtime rewards
+What each screenshot name means, and its words: config.DETECTABLES.
 """
+
+MAX_CLAIMS = 10  # a claimed button that still matches must not be clicked forever
 
 
 def _need(ctx, name, timeout=3):
@@ -88,12 +86,12 @@ def claim_rewards(ctx):
     ctx.log("Claiming playtime rewards")
     ctx.click_match(button)
     ctx.sleep(800)
-    if not ctx.dry_run:
-        from . import vision
-
-        for claim in vision.find_all("claim.png", ctx.client()):
-            ctx.click_match(claim)
-            ctx.sleep(400)
+    for _ in range(MAX_CLAIMS):  # one at a time: works with a screenshot or the word "claim"
+        claim = ctx.find("claim.png")
+        if not claim:
+            break
+        ctx.click_match(claim)
+        ctx.sleep(400)
     close = ctx.find("close_rewards.png") or ctx.find("close.png")
     if close:
         ctx.click_match(close)

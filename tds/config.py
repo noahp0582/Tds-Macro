@@ -15,6 +15,47 @@ STATS_PATH = ROOT / "stats.csv"
 
 TDS_PLACE_ID = 3260590327
 
+# Everything the macro looks for: (screenshot name, what it is, words that find it without a screenshot).
+# Setup lists these; the words become the text_targets defaults. modes/ and maps/ use their own name.
+DETECTABLES = [
+    ("play.png", "Main lobby Play button", ["play"]),
+    ("ready.png", "Ready button in the in-game lobby", ["ready"]),
+    ("e_prompt.png", "The E interaction prompt", []),
+    ("map_search.png", "Search box in the map menu", ["search"]),
+    ("veto.png", "Veto button (map already in rotation)", ["veto"]),
+    ("victory.png", "Victory screen text", ["victory", "triumph", "you won"]),
+    ("defeat.png", "Defeat screen text", ["defeat", "you lost", "game over"]),
+    ("restart.png", "Restart button on the end screen", ["restart"]),
+    ("play_again.png", "Play Again button on the end screen", ["play again"]),
+    ("revive.png", "Revive ticket prompt", ["revive"]),
+    ("cancel.png", "Cancel button on the revive prompt", ["cancel"]),
+    ("disconnected.png", "Roblox disconnect dialog", ["disconnected", "lost connection", "reconnect"]),
+    ("skip.png", "Skip wave button", ["skip"]),
+    ("tower_menu.png", "Any part of the open tower panel", []),
+    ("upgrade_ready.png", "Upgrade button when affordable", ["upgrade"]),
+    ("max_level.png", "Tower panel when fully upgraded", ["max level", "maxed"]),
+    ("sell.png", "Sell button", ["sell"]),
+    ("target_button.png", "Targeting button in the tower panel", ["target"]),
+    ("cannot_place.png", "'Cannot place here' message", ["cannot place", "can't place"]),
+    ("get_more.png", "'Not enough money' prompt", ["get more", "not enough"]),
+    ("hologram_cooldown.png", "Hologram cooldown message", ["cooldown"]),
+    ("ability_cooldown.png", "Ability cooldown message", ["cooldown"]),
+    ("modifiers.png", "Modifiers button (optional)", ["modifiers"]),
+    ("modifier_search.png", "Modifier search box (optional)", ["search"]),
+    ("modifiers_done.png", "Modifier confirm button (optional)", ["done"]),
+    ("inventory.png", "Inventory button (auto equip)", ["inventory"]),
+    ("inventory_search.png", "Inventory search box (auto equip)", ["search"]),
+    ("equip.png", "Equip button (auto equip)", ["equip"]),
+    ("close.png", "Close button for menus", ["close"]),
+    ("party.png", "Party button (party host)", ["party"]),
+    ("party_name_box.png", "Party player name box", []),
+    ("party_invite.png", "Party invite button", ["invite"]),
+    ("accept_invite.png", "Accept invite button (party member)", ["accept"]),
+    ("rewards.png", "Playtime rewards button", ["rewards"]),
+    ("claim.png", "Claim button in rewards", ["claim"]),
+    ("close_rewards.png", "Close button in rewards", ["close"]),
+]
+
 DEFAULTS = {
     # In-game TDS keybinds
     "keys": {
@@ -35,7 +76,7 @@ DEFAULTS = {
     "hotkeys": {"stop": "f8", "pause": "f7"},
     # Recording hotkeys (pynput GlobalHotKeys format)
     "record_keys": {
-        "place": "f",
+        "place": "<ctrl>+f",
         "upgrade": "<ctrl>+u",
         "sell": "<ctrl>+x",
         "targets": "<ctrl>+g",
@@ -86,32 +127,7 @@ DEFAULTS = {
     "map_changed_color": "00EC00",
     # Words that find each button or message on screen when there is no screenshot for it.
     # Edit these in All settings if TDS uses different words. modes/ and maps/ use their own name.
-    "text_targets": {
-        "play.png": ["play"],
-        "ready.png": ["ready"],
-        "map_search.png": ["search"],
-        "veto.png": ["veto"],
-        "victory.png": ["victory", "triumph", "you won"],
-        "defeat.png": ["defeat", "you lost", "game over"],
-        "restart.png": ["restart"],
-        "play_again.png": ["play again"],
-        "revive.png": ["revive"],
-        "cancel.png": ["cancel"],
-        "disconnected.png": ["disconnected", "lost connection", "reconnect"],
-        "skip.png": ["skip"],
-        "upgrade_ready.png": ["upgrade"],
-        "max_level.png": ["max level", "maxed"],
-        "sell.png": ["sell"],
-        "target_button.png": ["target"],
-        "cannot_place.png": ["cannot place", "can't place"],
-        "get_more.png": ["get more", "not enough"],
-        "hologram_cooldown.png": ["cooldown"],
-        "ability_cooldown.png": ["cooldown"],
-        "close.png": ["close"],
-        "equip.png": ["equip"],
-        "accept_invite.png": ["accept"],
-        "claim.png": ["claim"],
-    },
+    "text_targets": {name: words for name, _, words in DETECTABLES if words},
     "unfocus": [0.5, 0.12],
     # Seconds per phase before the watchdog relaunches Roblox
     "timeouts": {
@@ -186,4 +202,6 @@ def load(path=SETTINGS_PATH):
 
 
 def save(cfg, path=SETTINGS_PATH):
-    Path(path).write_text(json.dumps(cfg, indent=2))
+    temp = Path(path).with_suffix(".tmp")  # a crash mid-write leaves the old settings whole
+    temp.write_text(json.dumps(cfg, indent=2))
+    temp.replace(path)

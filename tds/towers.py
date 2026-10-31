@@ -1,16 +1,8 @@
 """In-match steps: place, upgrade, sell, targets, clone, reposition, abilities, DJ, autoskip.
 
 Each step blocks until the game allows it (enough money, button ready), with a time cap.
-Templates used (templates/*.png, captured by you):
-  tower_menu.png      any part of the open tower panel
-  upgrade_ready.png   the upgrade button when it can be bought
-  max_level.png       the panel when the tower is fully upgraded
-  sell.png            the sell button
-  target_button.png   the targeting button in the panel
-  cannot_place.png    the "cannot place here" message
-  get_more.png        the "not enough money" prompt
-  hologram_cooldown.png, ability_cooldown.png   cooldown messages
-  dj/<track>.png      DJ track buttons, e.g. dj/red.png
+What each screenshot name means, and its words: config.DETECTABLES.
+DJ tracks use dj/<track>.png, e.g. dj/red.png.
 """
 
 import time

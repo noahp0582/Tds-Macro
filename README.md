@@ -18,18 +18,22 @@ A new exe is built automatically whenever the code changes (GitHub Actions, `bui
 
 ## Setup from source (Windows)
 1. Install Python 3.10 or newer.
-2. Install Tesseract OCR from https://github.com/UB-Mannheim/tesseract/wiki and add it to PATH.
-3. Run `pip install -r requirements.txt`.
-4. Run `python gui.py`.
+2. Run `pip install -r requirements.txt`.
+3. Run `python gui.py`.
+
+Text reading uses Windows' built-in reader. Only if Setup says text reading is missing, install Tesseract OCR from https://github.com/UB-Mannheim/tesseract/wiki and add it to PATH.
 
 Recommended: 1920x1080, 100% Windows scaling, Roblox maximized, TDS UI Scale Large, Screen Shake off.
 
 ## First run checklist
-1. **Templates.** Settings tab, Templates list. Select each missing one, press Capture selected, and drag a box around that thing on screen. Also capture `modes/<Mode>.png` for each mode you play, and optionally `maps/<Map>.png` and `dj/<track>.png`, with Capture custom.
-2. **Regions.** Settings tab, press Pick next to each region and drag over the area: money, target text, map name, the four hardcore boards, the message area.
-3. **Walk routes.** Stand at the lobby spawn after a reset. Press Test next to `map_model`. Your character should end at the map model with the E prompt showing. Change the milliseconds until it does. Do the same for `vote_board`, and for the hardcore routes if you play Hardcore.
-4. **Keybinds.** Match the TDS keybinds in Settings to yours.
-5. Load a strat, tick Dry run, press Start. Read the log. Untick Dry run when it looks right.
+Open **Setup** in the side menu. Each step ticks off when it is done.
+1. **Screenshots.** Press Capture next to each one and drag a box around that thing on screen. Only the E prompt and an open tower panel are required; a skip-button screenshot is recommended. Everything with words is found by reading the screen.
+2. **Walk routes.** Stand at the lobby spawn after a reset and press Test walk next to `map_model`. Your character should end at the map model with the E prompt showing. Change the milliseconds until it does. Do the same for `vote_board`, and for the hardcore routes if you play Hardcore.
+3. **Screen areas.** Press Pick next to each area and drag over it: money, rewards, map name, target text, the four hardcore boards.
+4. **Keys.** Settings page, Keys: match them to your TDS keybinds.
+5. On **Home**, pick a strat, open More options, tick **Test run**, press Start and read the log. Untick it when it looks right.
+
+Optional screenshots, `maps/<Map>.png`, `modes/<Mode>.png` and `dj/<track>.png` are under **All settings** (Show advanced pages in Settings).
 
 ## How a session runs
 1. Main lobby: claim rewards and equip towers if turned on, invite the party, click Play, pick the mode.
@@ -76,21 +80,21 @@ Supported steps: `SpawnTower(x, y, slot, id)`, `UpgradeTower(id[, true][, count]
 Steps have no wave numbers. Each one waits until the game allows it: a placement retries while you lack money, an upgrade waits for the button to light up.
 
 ## Recording
-Record tab: fill in the map, mode and options, press Start recording, then play:
-- Press a tower's number key, hover the spot, press `f`: places it and records SpawnTower.
+Strats page, **Record a strat**: fill in the map, mode and options, press Start recording, then play:
+- Press a tower's number key, hover the spot, press Ctrl+F: places it and records SpawnTower.
 - Hover a placed tower, press Ctrl+U to upgrade or Ctrl+X to sell.
 - Set a target in game, hover the tower, press Ctrl+G.
 - Ctrl+D asks for a DJ track. Ctrl+K toggles auto skip. Ctrl+B deletes the tower under the mouse from the recording.
 - F8 finishes and asks where to save.
 
 ## Extras
-Extras tab: Restart and Play Again toggles, map check, auto equip, playtime rewards, VIP server link (share links and private server links), and party play (host invites members, members accept and press Ready).
+Settings page: Restart and Play Again toggles, map check, auto equip, playtime rewards, VIP server link (share links and private server links), and party play (host invites friends, friends accept and press Ready).
 
 ## Stats and Discord
-Every match adds a row to `stats.csv`. The Stats tab charts win rate per strat and match time. The Discord tab posts each result to a webhook, with an optional screenshot.
+Every match adds a row to `stats.csv`. The **Stats** page (Show advanced pages in Settings) charts win rate per strat and match time. The Discord webhook in Settings posts each result, with an optional screenshot.
 
 ## Developer mode
-Developer tab. Turn it on, and each session records what the macro saw and did in `devlogs/<date-time>/`:
+**Developer** page (Show advanced pages in Settings). Turn it on, and each session records what the macro saw and did in `devlogs/<date-time>/`:
 - `events.jsonl`: every log line, phase change and timing, click and key press, template search (hit or miss, with score), OCR read, strat step with a tower snapshot, walk route, ability press, recovery and error traceback.
 - `shots/`: Roblox window screenshots at every phase change, before and after every strat step, after every walk route, on every template miss (search area in red, best spot in yellow with its score), and every 10 seconds.
 - `crops/`: the exact screen patch of template hits and near misses, plus OCR crops.
@@ -98,7 +102,7 @@ Developer tab. Turn it on, and each session records what the macro saw and did i
 
 **Auto-tune** (checkbox) adjusts settings after each session, in small steps and only with repeated evidence: template confidence, phase timeouts, walk routes (from the correction search that runs when the E prompt is missing), OCR regions, and templates themselves (refreshed from strong matches, or replaced when the game UI changed, after 2 sessions in a row or when you press Accept). Every change is listed in the log and in `tuning.json`. "Revert last tune" undoes the last one. Lock a template to keep it out of tuning.
 
-**Upload** sends the session to your GitHub repo on a `devlogs` branch. Make a fine-grained token at GitHub, Settings, Developer settings, Personal access tokens, Fine-grained tokens: pick only this repo and give it **Contents: Read and write**. Paste it in the Developer tab and press Test upload.
+**Upload** sends the session to your GitHub repo on a `devlogs` branch. Make a fine-grained token at GitHub, Settings, Developer settings, Personal access tokens, Fine-grained tokens: pick only this repo and give it **Contents: Read and write**. Paste it on the Developer page and press Test upload.
 
 **Code fixes**: open a Claude session on this repo and say "check the devlogs" (or run `/devlog-review`). It reads the uploaded logs, fixes the code on a `claude/devlog-fixes` branch, runs the tests and tells you what to recapture.
 
@@ -117,26 +121,26 @@ Send these in that channel from your phone (only your user ID is obeyed):
 You get pinged when it needs you (3 relaunches in a row or a crash, with a screenshot), a summary when a run ends, and a morning summary every day at the time you set. The bot token stays on your PC and is removed from dev logs.
 
 ## Community strats
-Community tab. Strats live in the public repo [noahp0582/tds-community-strats](https://github.com/noahp0582/tds-community-strats).
+Strats page, **Community strats**. Strats live in the public repo [noahp0582/tds-community-strats](https://github.com/noahp0582/tds-community-strats).
 - **Refresh** lists uploads with their map, mode, author, uploader ID, rating and comment count.
 - **Download** checks every file against its checksum, scans it, then saves it to `strats/community/`. Templates go into `templates/` (old ones backed up). Anything dangerous goes to `strats/quarantine/` with a report and cannot be loaded. Warnings show a report and you decide.
 - **Upload** scans your strat (and any templates you add) first. With push access it uploads directly. Everyone else gets a staging folder plus GitHub's upload page, which turns their files into a pull request.
 - **Rate / Comment / Report** use GitHub Issues. Posting from the app needs a classic token with the `public_repo` scope (or your own token on your own repo); otherwise the issue opens in the browser.
 - **Uploader ID**: a 12-character hash of your PC specs and name. The specs never leave your PC. Put a friend's ID under Trusted IDs to skip the image scan for their uploads (strat text is always scanned).
-- Every strat you load on the Strategies tab is scanned too.
+- Every strat you pick on Home is scanned too.
 
 The scanner blocks: programs or archives renamed as strats, binary data, script or command text, hidden encoded blobs, keys that leave the game (Windows key, Alt, Ctrl, Tab, Delete, `/` for chat), clicks outside the game window, images with data hidden after their end or a fake extension, unsafe ZIP contents, and anything Windows Defender flags. It warns about links, hidden Unicode, Enter/Escape presses, very long sleeps and image metadata. Images that pass are re-encoded so nothing hidden survives.
 
-**Moderation tab** (needs push access on the community repo): review queue with scan results, approve/merge or reject, reported uploads, remove, unhide, lock comments, ban or unban uploader IDs and GitHub users, edit the auto-mod rules. Bans can also block the GitHub account for real with a fine-grained token that only has "Block another user".
+**Moderation** page (Show advanced pages; needs push access on the community repo): review queue with scan results, approve/merge or reject, reported uploads, remove, unhide, lock comments, ban or unban uploader IDs and GitHub users, edit the auto-mod rules. Bans can also block the GitHub account for real with a fine-grained token that only has "Block another user".
 
-**Auto-mod** runs on GitHub (see the community repo's README): closes dangerous pull requests, auto-merges clean ones from trusted IDs, limits uploads per day, hides uploads reported by 3 people, bans repeat offenders, and deletes comments with links or blocked words. Everything is logged in `moderation/log.md`. The comment filter starts with a generated list of Roblox scam and account-theft phrases plus a maintained profanity list, matches whole words only, and **learns** new spam phrases from comments that get removed. Strong evidence blocks a phrase automatically (logged, max 10 a day); weaker evidence shows up in the Moderation tab's "Learned words" panel for you to Accept or Reject. Deleting a comment in the Moderation tab teaches it too.
+**Auto-mod** runs on GitHub (see the community repo's README): closes dangerous pull requests, auto-merges clean ones from trusted IDs, limits uploads per day, hides uploads reported by 3 people, bans repeat offenders, and deletes comments with links or blocked words. Everything is logged in `moderation/log.md`. The comment filter starts with a generated list of Roblox scam and account-theft phrases plus a maintained profanity list, matches whole words only, and **learns** new spam phrases from comments that get removed. Strong evidence blocks a phrase automatically (logged, max 10 a day); weaker evidence shows up in the Moderation page's "Learned words" panel for you to Accept or Reject. Deleting a comment on the Moderation page teaches it too.
 
-**Debug sharing**: Developer tab, "Share debug logs with the developer". After you agree, your latest dev log (no video) is scanned and shared publicly in the community repo's `debug/` folder so problems can be fixed.
+**Debug sharing**: Developer page, "Share debug logs with the developer". After you agree, your latest dev log (no video) is scanned and shared publicly in the community repo's `debug/` folder so problems can be fixed.
 
 **Setting up the community repo (owner, once):** create a public repo named `tds-community-strats` on GitHub, then copy everything inside `community_repo/` into it and push. Optional: add the `BLOCK_TOKEN` secret described in its README.
 
 ## How the macro finds things on screen
-Buttons and messages with words (Play, Ready, Restart, Play Again, Skip, Upgrade, Sell, Cannot place here, the victory and defeat text) are found by reading the screen's text, so you do not capture them. Only the E prompt and an open tower panel need a screenshot (Setup step 2). If TDS uses different words than expected, edit them in **All settings, Words to look for**, or capture a screenshot for that button.
+Buttons and messages with words (Play, Ready, Restart, Play Again, Skip, Upgrade, Sell, Cannot place here, the victory and defeat text) are found by reading the screen's text, so you do not capture them. Only the E prompt and an open tower panel need a screenshot (Setup step 1). If TDS uses different words than expected, edit them in **All settings, Words to look for**, or capture a screenshot for that button.
 
 Both work together: a captured screenshot is tried first (fast and exact), and if it misses (for example after TDS restyles a button) the macro also tries the words, at most every 2 seconds per button so fast checks stay light. Setup recommends a skip-button screenshot for that reason. Dev logs mark when the words found something a screenshot missed, which means that screenshot needs retaking.
 

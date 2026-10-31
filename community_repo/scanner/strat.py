@@ -330,9 +330,3 @@ def scale_point(x, y, strat_size, client):
     """Strat pixel -> screen pixel. client is (left, top, width, height)."""
     left, top, width, height = client
     return round(left + x * width / strat_size[0]), round(top + y * height / strat_size[1])
-
-
-def unscale_point(x, y, client):
-    """Screen pixel -> client pixel, for recording."""
-    left, top, _, _ = client
-    return x - left, y - top

@@ -4,15 +4,8 @@ The map vote only exists in the in-game lobby, after your character walks to the
 selection model and presses E. Walk routes live in settings ("routes") so you can retune
 them when the lobby layout changes.
 
-Templates:
-  play.png            main lobby Play button
-  modes/<Mode>.png    mode buttons, e.g. modes/Easy.png, modes/Hardcore.png
-  ready.png           Ready button in the in-game lobby
-  e_prompt.png        the "E" interaction prompt
-  map_search.png      search box in the map menu
-  maps/<Map>.png      the map card in the search results (optional, falls back to first result)
-  veto.png            veto button when the map is already in rotation
-  modifiers.png, modifier_search.png, modifiers_done.png   modifier menu (only if a strat has modifiers)
+What each screenshot name means, and its words: config.DETECTABLES. Mode buttons are found by
+modes/<Mode>.png or the mode's name; map cards by maps/<Map>.png (optional) or the first result.
 """
 
 from . import vision
