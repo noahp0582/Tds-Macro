@@ -27,6 +27,8 @@ Crop each one tight and save it as PNG in `templates/`:
 | victory.png | victory screen text |
 | defeat.png | defeat screen text |
 | play_again.png | play again button |
+| restart.png | restart button on the end screen (Keep going) |
+| vote/<Map>.png | the map's vote button, for example vote/Crossroads.png (Keep going, optional) |
 | return_lobby.png | return to lobby button |
 | play.png | lobby Play button |
 | start.png | Start button after picking a map |
@@ -60,6 +62,7 @@ The `map` and `mode` in a strat must match these file names.
 - Add strats to the queue. Each loop runs the next strat, then wraps around.
 - If the next strat uses the same map and mode, the macro clicks Play Again. If not, it returns to the lobby and picks the next map.
 - If the map on screen does not match, it switches to a queued strat for that map. If none match, it stops.
+- Keep going ignores Loops and replays the first strat until you stop it. After each match it clicks Restart, then votes for the same map. With no vote template for the map, it skips the vote.
 - Dry run logs every action and sends no input.
 - Stop with the Stop button, the stop key, or by moving the mouse to a screen corner.
 

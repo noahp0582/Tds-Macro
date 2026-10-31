@@ -69,6 +69,8 @@ class RunTab(ttk.Frame):
         ttk.Spinbox(controls, from_=1, to=9999, width=6, textvariable=self.loops).pack(side="left", padx=4)
         self.dry_run = tk.BooleanVar()
         ttk.Checkbutton(controls, text="Dry run (no input)", variable=self.dry_run).pack(side="left", padx=8)
+        self.keep_going = tk.BooleanVar()
+        ttk.Checkbutton(controls, text="Keep going (restart + vote)", variable=self.keep_going).pack(side="left")
         ttk.Button(controls, text="Start", command=self.start).pack(side="left", padx=2)
         ttk.Button(controls, text="Stop", command=self.stop).pack(side="left", padx=2)
         ttk.Button(controls, text="Record strat", command=self.record).pack(side="left", padx=2)
@@ -120,7 +122,7 @@ class RunTab(ttk.Frame):
             return
         self.macro = macro.Macro(self.app.cfg, log=self.log, dry_run=self.dry_run.get())
         self.macro.worker = threading.Thread(
-            target=self.macro.run, args=(strats, self.loops.get()), daemon=True
+            target=self.macro.run, args=(strats, self.loops.get(), self.keep_going.get()), daemon=True
         )
         self.macro.worker.start()
 

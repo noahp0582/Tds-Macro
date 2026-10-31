@@ -9,6 +9,7 @@ at any resolution.
 
 import csv
 import io
+import itertools
 import json
 import re
 import threading
@@ -490,14 +491,28 @@ class Macro:
         self.log(f"No strat in the queue for map '{name}'")
         return None
 
-    def run(self, queue, loops):
-        """Play `loops` matches, rotating through the strat queue."""
+    def restart_and_vote(self, strat):
+        """Keep going: click Restart, then vote for the same map if a vote template exists."""
+        self.click_template("restart.png")
+        vote = f"vote/{strat['map']}.png"
+        if self.dry_run or (TEMPLATES / vote).exists():
+            self.click_template(vote)
+
+    def run(self, queue, loops, keep_going=False):
+        """Play `loops` matches, rotating through the strat queue.
+
+        keep_going replays the current strat with Restart and a map vote until stopped.
+        """
         self.stop.clear()
         self.start_stop_hotkey()
         in_lobby = True
+        strat = queue[0]
         try:
-            for loop in range(loops):
-                strat = queue[loop % len(queue)]
+            for loop in itertools.count() if keep_going else range(loops):
+                if self.stop.is_set():
+                    raise Stopped
+                if not keep_going:
+                    strat = queue[loop % len(queue)]
                 if in_lobby:
                     self.select_map(strat)
                 self.wait_for_match_start()
@@ -505,12 +520,17 @@ class Macro:
                 if strat is None:
                     break  # shortcut: stops instead of leaving the match, add a leave flow if this happens often
 
-                self.log(f"Match {loop + 1}/{loops}: {strat['name']}")
+                total = "until stopped" if keep_going else loops
+                self.log(f"Match {loop + 1}/{total}: {strat['name']}")
                 started = time.time()
                 result = self.play(strat)
                 seconds = round(time.time() - started)
                 self.record_result(strat, result, seconds)
 
+                if keep_going:
+                    self.restart_and_vote(strat)
+                    in_lobby = False
+                    continue
                 if loop + 1 == loops:
                     break
                 upcoming = queue[(loop + 1) % len(queue)]
