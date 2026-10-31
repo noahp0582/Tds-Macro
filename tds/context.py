@@ -28,6 +28,7 @@ class Context:
         self.lock = threading.RLock()  # background abilities and steps share the mouse
         self.phase_name = "idle"
         self.phase_deadline = None
+        self._phase_lock = threading.Lock()
         self.recovery_reason = None
         self.owner = None  # thread that handles recovery; other threads never consume it
         self._dry_client = (0, 0, 1920, 1080)
@@ -55,9 +56,16 @@ class Context:
 
     def phase(self, name, timeout_key=None):
         """Mark what the macro is doing; the watchdog relaunches if it runs past its timeout."""
-        self.phase_name = name
         seconds = self.cfg["timeouts"].get(timeout_key or name)
-        self.phase_deadline = time.time() + seconds if seconds else None
+        with self._phase_lock:
+            self.phase_name = name
+            self.phase_deadline = time.time() + seconds if seconds else None
+
+    def extend_deadline(self, seconds):
+        """Push the phase deadline back (used for paused time). Safe against a concurrent phase()."""
+        with self._phase_lock:
+            if self.phase_deadline is not None:
+                self.phase_deadline += seconds
 
     def phase_expired(self):
         return self.phase_deadline is not None and time.time() > self.phase_deadline

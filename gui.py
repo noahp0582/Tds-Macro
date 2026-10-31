@@ -13,7 +13,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 from tkinter.scrolledtext import ScrolledText
 
-from tds import config, recovery, runner, strat as S
+from tds import config, recovery, runner, strat as S, vision
 from tds.context import Context
 from tds.recorder import Recorder
 
@@ -109,6 +109,7 @@ def capture_template(root, name, done):
         path = config.TEMPLATES / name
         path.parent.mkdir(parents=True, exist_ok=True)
         pyautogui.screenshot(region=box).save(path)
+        vision.clear_template_cache()
         done(path)
 
     drag_box(root, save)
@@ -415,6 +416,7 @@ class SettingsTab(ttk.Frame):
         self.refresh_templates()
 
         ttk.Button(body, text="Save settings", command=self.save).pack(anchor="w", pady=10)
+        self.loaded = {path: var.get() for path, var in self.vars.items()}
 
     def section(self, body, text):
         ttk.Label(body, text=text, font=("", 10, "bold")).pack(anchor="w", pady=(10, 2))
@@ -433,6 +435,8 @@ class SettingsTab(ttk.Frame):
         """Form -> settings dict, keeping each value's type. Raises ValueError on bad input."""
         cfg = json.loads(json.dumps(self.app.cfg))
         for path, var in self.vars.items():
+            if var.get() == self.loaded[path]:
+                continue  # untouched here; keep what other tabs saved since
             parent = cfg
             for key in path[:-1]:
                 parent = parent[key]
@@ -461,6 +465,7 @@ class SettingsTab(ttk.Frame):
             return
         self.app.cfg.update(cfg)  # no clear(): a running macro shares this dict
         config.save(cfg)
+        self.loaded = {path: var.get() for path, var in self.vars.items()}
         messagebox.showinfo("Settings", "Saved")
 
     def test_route(self, name):
@@ -682,6 +687,8 @@ class App(tk.Tk):
         tabs.add(stats, text="Stats")
         tabs.bind("<<NotebookTabChanged>>", lambda _: stats.refresh())
         self.after(100, self.drain)
+        if config.LOAD_WARNING:
+            self.after(200, lambda: messagebox.showwarning("Settings reset", config.LOAD_WARNING))
 
     def call(self, fn):
         """Run fn on the tkinter thread. Safe from any thread."""

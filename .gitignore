@@ -2,3 +2,4 @@ __pycache__/
 .pytest_cache/
 stats.csv
 settings.json
+settings.json.bad-*

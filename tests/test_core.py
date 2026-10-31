@@ -120,19 +120,50 @@ def test_watchdog_extends_deadline_while_paused():
 
     ctx = Context(config.load("/nonexistent"), dry_run=True)
     ctx.phase("step")
-    ctx.phase_deadline = time.time() + 0.05
+    ctx.phase_deadline = time.time() - 1  # already expired
     ctx.pause_event.set()
-    dog = recovery.Watchdog(ctx, interval_s=0.05).start()
-    time.sleep(0.3)
-    dog.stop()
+    recovery.Watchdog(ctx).tick(elapsed=10)
     assert not ctx.phase_expired()
+    assert ctx.recovery_reason is None
+
+
+def test_watchdog_flags_expired_phase():
+    import time
+
+    ctx = Context(config.load("/nonexistent"))
+    ctx.phase("step")
+    ctx.phase_deadline = time.time() - 1
+    recovery.Watchdog(ctx).tick(elapsed=2)
+    assert "timed out" in ctx.recovery_reason
 
 
 def test_corrupt_settings_fall_back_to_defaults(tmp_path):
     path = tmp_path / "settings.json"
     path.write_text('{"keys": {')
     assert config.load(path)["keys"]["upgrade"] == "e"
-    assert (tmp_path / "settings.json.bad").exists()
+    assert len(list(tmp_path.glob("settings.json.bad-*"))) == 1
+    assert "broken" in config.LOAD_WARNING
+
+
+@pytest.mark.parametrize("text", ["[]", '"x"', '{"keys": "e"}'])
+def test_wrong_shaped_settings_fall_back(tmp_path, text):
+    path = tmp_path / "settings.json"
+    path.write_text(text)
+    cfg = config.load(path)
+    assert cfg["keys"]["upgrade"] == "e"
+    assert not path.exists()
+
+
+def test_restart_flag_cleared_when_match_recovers(monkeypatch):
+    from tds import lobby
+
+    ctx, lines = fast_ctx(monkeypatch)
+    run = runner.Runner(ctx, [parse(STRAT)])
+    run.restarted = True
+    monkeypatch.setattr(lobby, "check_map", lambda ctx, strat: False)
+    with pytest.raises(runner.NeedRecovery):
+        run.step("in_match")
+    assert run.restarted is False
 
 
 @pytest.mark.parametrize("url", ["https://canary.discord.com/api/webhooks/1/abc", "https://ptb.discord.com/api/webhooks/1/abc"])

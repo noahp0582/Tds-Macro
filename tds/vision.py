@@ -35,11 +35,15 @@ def template_exists(name):
 
 
 @functools.lru_cache(maxsize=128)
-def _read_template(path, mtime):
-    """Grayscale template, cached per file version (a new capture changes mtime)."""
+def _read_template(path, mtime, size):
+    """Grayscale template, cached per file version (mtime + size; capture also clears the cache)."""
     import cv2
 
     return cv2.imread(path, cv2.IMREAD_GRAYSCALE)
+
+
+def clear_template_cache():
+    _read_template.cache_clear()
 
 
 def _prepare(name, client, area):
@@ -50,7 +54,8 @@ def _prepare(name, client, area):
     path = TEMPLATES / name
     if not path.exists():
         return None
-    template = _read_template(str(path), path.stat().st_mtime)
+    stat = path.stat()
+    template = _read_template(str(path), stat.st_mtime, stat.st_size)
     if template is None:
         return None
     box = region_box(client, area) if area else client

@@ -198,12 +198,12 @@ class Runner:
             return "in_match"
 
         # in_match
+        restarted, self.restarted = self.restarted, False  # cleared even if this match ends in a recovery
         if not lobby.check_map(ctx, strat):
             raise NeedRecovery("Wrong map loaded")
         ctx.phase("playing_step", "step")
-        if not self.restarted:
+        if not restarted:
             align_camera(ctx, strat)  # after Restart the camera keeps its aligned position
-        self.restarted = False
         started = time.time()
         result = play(ctx, strat)
         self.record(strat, result, round(time.time() - started))

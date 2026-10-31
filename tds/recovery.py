@@ -59,24 +59,28 @@ class Watchdog:
         self.done.set()
 
     def _run(self):
-        ctx = self.ctx
         last = time.time()
         while not self.done.wait(self.interval_s):
             now = time.time()
-            elapsed, last = now - last, now
-            if ctx.pause_event.is_set() and ctx.phase_deadline is not None:
-                ctx.phase_deadline += elapsed  # paused time does not count toward the timeout
-            if ctx.dry_run or ctx.pause_event.is_set() or ctx.recovery_reason:
-                continue
-            try:
-                if ctx.phase_expired():
-                    ctx.request_recovery(f"Phase '{ctx.phase_name}' timed out")
-                elif ctx.find("disconnected.png"):
-                    ctx.request_recovery("Disconnected")
-            except NeedRecovery as err:
-                ctx.request_recovery(str(err))
-            except Exception as err:
-                ctx.log(f"Watchdog error: {err}")
+            self.tick(now - last)
+            last = now
+
+    def tick(self, elapsed):
+        """One watchdog check. elapsed = seconds since the previous tick."""
+        ctx = self.ctx
+        if ctx.pause_event.is_set():
+            ctx.extend_deadline(elapsed)  # paused time does not count toward the timeout
+        if ctx.dry_run or ctx.pause_event.is_set() or ctx.recovery_reason:
+            return
+        try:
+            if ctx.phase_expired():
+                ctx.request_recovery(f"Phase '{ctx.phase_name}' timed out")
+            elif ctx.find("disconnected.png"):
+                ctx.request_recovery("Disconnected")
+        except NeedRecovery as err:
+            ctx.request_recovery(str(err))
+        except Exception as err:
+            ctx.log(f"Watchdog error: {err}")
 
 
 def relaunch(ctx):

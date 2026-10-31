@@ -2,6 +2,7 @@
 
 import copy
 import json
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -95,9 +96,16 @@ DEFAULTS = {
 }
 
 
+LOAD_WARNING = ""  # set when load() had to reset a broken settings file
+
+
 def _merge(base, saved):
+    if not isinstance(saved, dict):
+        raise ValueError("settings must be a JSON object")
     for key, value in saved.items():
-        if isinstance(value, dict) and isinstance(base.get(key), dict):
+        if isinstance(base.get(key), dict):
+            if not isinstance(value, dict):
+                raise ValueError(f"settings '{key}' must be an object")
             _merge(base[key], value)
         else:
             base[key] = value
@@ -105,13 +113,17 @@ def _merge(base, saved):
 
 
 def load(path=SETTINGS_PATH):
+    global LOAD_WARNING
     cfg = copy.deepcopy(DEFAULTS)
     path = Path(path)
     if path.exists():
         try:
             _merge(cfg, json.loads(path.read_text()))
-        except ValueError:
-            path.replace(path.with_suffix(".json.bad"))  # keep the broken file for the user, start from defaults
+        except ValueError as err:
+            backup = path.with_name(f"{path.name}.bad-{time.strftime('%Y%m%d-%H%M%S')}")
+            path.replace(backup)  # never overwrite an older backup
+            LOAD_WARNING = f"{path.name} was broken ({err}). Saved it as {backup.name} and loaded defaults."
+            return copy.deepcopy(DEFAULTS)
     return cfg
 
 

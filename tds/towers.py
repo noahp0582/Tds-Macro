@@ -79,7 +79,9 @@ def close_menu(ctx, state):
         state.last_opened = None
 
 
-def _deadline():
+def _deadline(ctx):
+    """Start a capped wait. Refreshes the step phase so the watchdog allows the full cap."""
+    ctx.phase("playing_step", "step")
     return time.time() + STEP_CAP_S
 
 
@@ -89,7 +91,7 @@ def spawn(ctx, state, x, y, slot, tower_id):
     sx, sy = state.point(ctx, x, y)
     ctx.log(f"Placing {tower_id} (slot {slot}) at {x},{y}")
     close_menu(ctx, state)
-    deadline = _deadline()
+    deadline = _deadline(ctx)
     attempt = 0
     while attempt < PLACE_ATTEMPTS:
         if time.time() > deadline:
@@ -130,8 +132,7 @@ def upgrade(ctx, state, tower_id, skip_open=False, count=1, path=0, path_level=0
         tower.path = path
     key = ctx.key("upgrade_bottom") if tower.path == 2 else ctx.key("upgrade")
     for _ in range(count):
-        ctx.phase("playing_step", "step")  # each upgrade may wait up to 5 min for money
-        deadline = _deadline()
+        deadline = _deadline(ctx)
         while not ctx.dry_run:
             if ctx.visible("max_level.png"):
                 ctx.log(f"{tower_id} is fully upgraded")
@@ -195,7 +196,7 @@ def clone(ctx, state, tower_id, x, y, wait_ms):
         ctx.sleep(wait_ms)
     ctx.log(f"Cloning {tower_id} to {x},{y}")
     close_menu(ctx, state)
-    deadline = _deadline()
+    deadline = _deadline(ctx)
     while True:
         if time.time() > deadline:
             raise StepFailed("Clone waited 5 minutes for the hologram ability")
