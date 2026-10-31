@@ -161,6 +161,8 @@ PALETTE = {
 GREEN, YELLOW, GRAY, RED = "#3fb950", "#d29922", "#8b949e", "#f85149"
 # Everything else is found by its words on screen (tds/textread.py); these two have no text.
 REQUIRED = ["e_prompt.png", "tower_menu.png"]
+# Checked many times a second: a screenshot is much lighter on the CPU than reading the screen.
+RECOMMENDED = ["skip.png"]
 PHASES = {
     "idle": "Ready", "launch": "Starting Roblox", "lobby": "In the main lobby", "selecting_mode": "Choosing the mode",
     "lobby_load": "Waiting for the lobby to load", "selecting_map": "Voting for the map",
@@ -712,13 +714,15 @@ class SetupPage(ttk.Frame):
         names = dict(TEMPLATES)
         for name in status["required"]:
             self.capture_row(box, name, names.get(name, name))
+        for name in RECOMMENDED:
+            self.capture_row(box, name, names.get(name, name) + "  (recommended: lighter on the CPU)")
         toggle = ttk.Button(box, text=("Hide" if self.show_optional else "Show") + " optional screenshots "
                                       "(only if a button is not found by its text)",
                             command=self.toggle_optional)
         toggle.pack(anchor="w", pady=(10, 0))
         if self.show_optional:
             for name, what in TEMPLATES:
-                if name not in REQUIRED:
+                if name not in REQUIRED and name not in RECOMMENDED:
                     self.capture_row(box, name, what)
 
         box = self.step(3, "Teach the walk to the map board", not status["routes"],

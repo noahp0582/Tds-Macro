@@ -64,3 +64,36 @@ def test_screenshot_still_wins_when_captured(monkeypatch, tmp_path):
     monkeypatch.setattr(vision, "best_match", lambda *a: vision.Match(1, 2, 0.95, 4, 4))
     monkeypatch.setattr(textread, "words_in", lambda *a, **k: pytest.fail("should use the screenshot"))
     assert ctx.find("ready.png").score == 0.95
+
+
+def test_words_rescue_an_outdated_screenshot(monkeypatch, tmp_path):
+    (tmp_path / "ready.png").write_bytes(b"x")
+    monkeypatch.setattr(vision, "TEMPLATES", tmp_path)
+    ctx = Context(config.load("/nonexistent"), log=lambda _: None)
+    monkeypatch.setattr(ctx, "client", lambda: (0, 0, 1920, 1080))
+    monkeypatch.setattr(vision, "best_match", lambda *a: vision.Match(1, 2, 0.3, 4, 4))  # image misses
+    monkeypatch.setattr(textread, "words_in", lambda box, grab=None: WORDS)
+    events = []
+    monkeypatch.setattr(ctx.dev, "event", lambda kind, **data: events.append((kind, data)))
+    match = ctx.find("ready.png")
+    assert (match.x, match.y) == (935, 711)
+    assert ("find_text", True) in [(k, d.get("fallback")) for k, d in events]
+
+
+def test_word_fallback_is_throttled_when_a_screenshot_exists(monkeypatch, tmp_path):
+    (tmp_path / "skip.png").write_bytes(b"x")
+    monkeypatch.setattr(vision, "TEMPLATES", tmp_path)
+    ctx = Context(config.load("/nonexistent"), log=lambda _: None)
+    monkeypatch.setattr(ctx, "client", lambda: (0, 0, 1920, 1080))
+    monkeypatch.setattr(vision, "best_match", lambda *a: vision.Match(1, 2, 0.3, 4, 4))
+    reads = []
+    monkeypatch.setattr(textread, "words_in", lambda box, grab=None: reads.append(1) or [])
+    clock = {"now": 1000.0}
+    monkeypatch.setattr("tds.context.time.time", lambda: clock["now"])
+    for _ in range(4):  # four misses within half a second
+        ctx.find("skip.png")
+        clock["now"] += 0.1
+    assert len(reads) == 1
+    clock["now"] += 2.0
+    ctx.find("skip.png")
+    assert len(reads) == 2

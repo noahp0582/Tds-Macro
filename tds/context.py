@@ -11,6 +11,9 @@ from . import inputs, textread, vision, window
 from .devlog import DevLog
 
 
+TEXT_FALLBACK_EVERY_S = 2  # how often words are tried when a captured screenshot keeps missing
+
+
 class Stopped(Exception):
     """User pressed Stop."""
 
@@ -37,6 +40,7 @@ class Context:
         self.recovery_reason = None
         self.owner = None  # thread that handles recovery; other threads never consume it
         self._dry_client = (0, 0, 1920, 1080)
+        self._fallback_at = {}  # template name -> last time its words were tried after an image miss
 
     def log(self, text):
         self._log(text)
@@ -118,19 +122,22 @@ class Context:
         best = vision.best_match(name, client, area)
         found = best if best and best.score >= threshold else None
         self.dev.find(name, client, area, best, threshold, found, int((time.time() - started) * 1000))
+        if found is None and time.time() - self._fallback_at.get(name, 0) >= TEXT_FALLBACK_EVERY_S:
+            # The screenshot may be outdated (TDS restyled the button): try its words too, but not on
+            # every poll, so fast loops like auto skip stay light on the CPU.
+            self._fallback_at[name] = time.time()
+            return self.find_text(name, client, area, started, fallback=True)
         return found
 
-    def find_text(self, name, client, area, started):
-        """No screenshot for this: look for its words on screen instead."""
-        from . import textread
-
+    def find_text(self, name, client, area, started, fallback=False):
+        """Look for a button's words on screen (no screenshot, or the screenshot missed)."""
         phrases = textread.phrases_for(name, self.cfg["text_targets"])
         if not phrases:
             return None
         box = vision.region_box(client, area) if area else client
         words = textread.words_in(box)
         hit = textread.find_phrase(words, phrases)
-        self.dev.event("find_text", template=name, phrases=phrases, found=hit is not None,
+        self.dev.event("find_text", template=name, phrases=phrases, found=hit is not None, fallback=fallback,
                        read=" ".join(t for t, _ in words)[:300], search_ms=int((time.time() - started) * 1000))
         if hit is None:
             return None

@@ -134,7 +134,9 @@ The scanner blocks: programs or archives renamed as strats, binary data, script 
 **Setting up the community repo (owner, once):** create a public repo named `tds-community-strats` on GitHub, then copy everything inside `community_repo/` into it and push. Optional: add the `BLOCK_TOKEN` secret described in its README.
 
 ## How the macro finds things on screen
-Buttons and messages with words (Play, Ready, Restart, Play Again, Skip, Upgrade, Sell, Cannot place here, the victory and defeat text) are found by reading the screen's text, so you do not capture them. Only the E prompt and an open tower panel need a screenshot (Setup step 2). If TDS uses different words than expected, edit them in **All settings, Words to look for**, or capture a screenshot for that button: a screenshot always wins over the words.
+Buttons and messages with words (Play, Ready, Restart, Play Again, Skip, Upgrade, Sell, Cannot place here, the victory and defeat text) are found by reading the screen's text, so you do not capture them. Only the E prompt and an open tower panel need a screenshot (Setup step 2). If TDS uses different words than expected, edit them in **All settings, Words to look for**, or capture a screenshot for that button.
+
+Both work together: a captured screenshot is tried first (fast and exact), and if it misses (for example after TDS restyles a button) the macro also tries the words, at most every 2 seconds per button so fast checks stay light. Setup recommends a skip-button screenshot for that reason. Dev logs mark when the words found something a screenshot missed, which means that screenshot needs retaking.
 
 ## Tests
 ```
