@@ -15,7 +15,6 @@ Bridge interface (all methods are called from the bot thread):
 import json
 import queue
 import threading
-import time
 from datetime import datetime
 
 API = "https://discord.com/api/v10"
@@ -89,9 +88,13 @@ def parse_command(text, prefix="!"):
     return name.lower(), arg.strip()
 
 
+def format_strats(strats):
+    return "\n".join(f"{i + 1}. {title} ({map_ or '?'} · {mode or '?'})" for i, (title, map_, mode) in enumerate(strats))
+
+
 def resolve_choice(arg, strats):
     """Index for '!switch <arg>': a number from !strats or part of a title. (index, None) or (None, reply)."""
-    listing = "\n".join(f"{i + 1}. {title} ({map_ or '?'} · {mode or '?'})" for i, (title, map_, mode) in enumerate(strats))
+    listing = format_strats(strats)
     if not strats:
         return None, "No strats yet. Add one on the Home page first."
     if arg.isdigit():
@@ -123,6 +126,7 @@ class DiscordBot:
         self.api = api or DiscordApi(settings["token"])
         self.after = None
         self.events = queue.Queue()
+        self.alerts = []  # (kind, data) waiting to be sent; kept until a send succeeds
         self.counters = self.fresh_counters()
         moment = self.now()
         # Already past today's summary time when starting: the first summary is tomorrow's.
@@ -160,6 +164,9 @@ class DiscordBot:
                 wait = self.handle_error(err)
                 if wait is None:
                     return
+            except Exception as err:  # never let one bad reply or screenshot end phone control
+                self.report(f"unexpected error {err!r}")
+                wait = NETWORK_RETRY_S
             self.stop_event.wait(wait)
 
     def handle_error(self, err):
@@ -186,6 +193,8 @@ class DiscordBot:
 
     def poll_once(self):
         for message in self.api.messages_after(self.channel, self.after):
+            if self.stop_event.is_set():
+                return  # a replacement bot takes over from self.after
             self.after = message["id"]
             author = message.get("author", {})
             if author.get("bot") or str(author.get("id")) != str(self.user):
@@ -200,7 +209,8 @@ class DiscordBot:
             self.api.send(self.channel, text, png, self.user if mention else None)
         except DiscordError as err:
             if err.kind == "rate_limit":
-                time.sleep(min(err.retry_after, 10))
+                if self.stop_event.wait(min(err.retry_after, 10)):
+                    return
                 try:
                     self.api.send(self.channel, text, png, self.user if mention else None)
                 except DiscordError:
@@ -224,7 +234,7 @@ class DiscordBot:
             strats = bridge.list_strats()
             if not strats:
                 return "No strats yet. Add one on the Home page first.", None
-            return "\n".join(f"{i + 1}. {t} ({m or '?'} · {d or '?'})" for i, (t, m, d) in enumerate(strats)), None
+            return format_strats(strats), None
         if name == "switch":
             index, problem = resolve_choice(arg, bridge.list_strats())
             return (problem if problem else bridge.switch(index)), None
@@ -237,14 +247,21 @@ class DiscordBot:
         self.events.put((kind, data))
 
     def flush_events(self):
+        """Count new events once, then send queued alerts. An alert stays queued until it is sent."""
         while True:
             try:
                 kind, data = self.events.get_nowait()
             except queue.Empty:
-                return
-            self.handle_event(kind, data)
+                break
+            self.count(kind, data)
+            if kind in ("crash", "run_end", "switch_dropped") or (
+                    kind == "recovery" and data.get("in_a_row", 0) and data["in_a_row"] % 3 == 0):
+                self.alerts.append((kind, data))
+        while self.alerts:
+            self.handle_event(*self.alerts[0])
+            self.alerts.pop(0)
 
-    def handle_event(self, kind, data):
+    def count(self, kind, data):
         c = self.counters
         if kind == "result":
             c["matches"] += 1
@@ -253,9 +270,14 @@ class DiscordBot:
             c["xp"] += data.get("xp") or 0
         elif kind == "recovery":
             c["relaunches"] += 1
-            if data.get("in_a_row", 0) == 3:
-                self.reply(f"Needs you: 3 relaunches in a row. Last reason: {data.get('reason')}",
-                           self.bridge.screenshot(), mention=True)
+
+    def handle_event(self, kind, data):
+        if kind == "recovery":
+            self.reply(f"Needs you: {data['in_a_row']} relaunches in a row. Last reason: {data.get('reason')}",
+                       self.bridge.screenshot(), mention=True)
+        elif kind == "switch_dropped":
+            self.reply(f"The match limit was reached, so {data.get('strat')} did not start. "
+                       f"It is selected on Home: send !start to run it.")
         elif kind == "crash":
             self.reply(f"Needs you: the macro stopped with an error: {data.get('error')}",
                        self.bridge.screenshot(), mention=True)
@@ -270,6 +292,9 @@ class DiscordBot:
         if (moment.hour, moment.minute) < self.summary_at or self.summary_day == moment.date():
             return
         c = self.counters
+        if not any(c.values()):  # nothing ran: no ping
+            self.summary_day = moment.date()
+            return
         self.reply(f"Morning summary: {c['matches']} matches, {c['wins']} wins, {c['losses']} losses, "
                    f"+{c['coins']:,} coins, +{c['xp']:,} XP, {c['relaunches']} relaunches", mention=True)
         self.summary_day = moment.date()

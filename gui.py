@@ -309,6 +309,7 @@ class HomePage(ttk.Frame):
         self.ctx = self.runner = self.worker = self.hotkeys = None
         self.crashed = False
         self.strat_paths = []
+        self._summaries = {}
         header(self, "TDS Macro", "Pick a strat and press Start.")
 
         self.setup_card = ttk.Frame(self, style="Card.TFrame", padding=14)
@@ -388,11 +389,27 @@ class HomePage(ttk.Frame):
             self.picker.set("No strats yet: press 'Add strat file...'")
         self.show_info()
 
-    def title_of(self, path):
+    def summary(self, path):
+        """(title, map, mode) for a strat file, parsed once per file version."""
         try:
-            return S.load(path).title + ("  (community)" if path.parent.name == "community" else "")
-        except (OSError, S.StratError):
-            return path.stem + "  (broken file)"
+            key = (str(path), path.stat().st_mtime, path.stat().st_size)
+        except OSError:
+            return path.stem + "  (missing file)", "", ""
+        if key not in self._summaries:
+            try:
+                strat = S.load(path)
+                title = strat.title + ("  (community)" if path.parent.name == "community" else "")
+                self._summaries[key] = (title, strat.map, strat.difficulty)
+            except (OSError, S.StratError):
+                self._summaries[key] = (path.stem + "  (broken file)", "", "")
+        return self._summaries[key]
+
+    def title_of(self, path):
+        return self.summary(path)[0]
+
+    def strat_rows(self):
+        """What the phone's !strats shows: the same list and names as the Home dropdown."""
+        return [self.summary(p) for p in list_strats()]
 
     def selected(self, var=None):
         name = (var or self.strat).get()
@@ -478,8 +495,7 @@ class HomePage(ttk.Frame):
         dry = self.dry_run.get()
         self.ctx = Context(self.app.cfg, log=self.app.log, dry_run=dry, dev=devlog.DevLog(self.app.cfg, capture=not dry))
         self.runner = runner.Runner(self.ctx, strats, len(strats) > 1, self.matches.get())
-        if self.app.discord:
-            self.runner.listeners.append(self.app.discord.on_event)
+        self.runner.listeners.append(self.app.runner_event)
         try:
             self.hotkeys = runner.start_hotkeys(self.ctx)
         except Exception as err:
@@ -639,14 +655,7 @@ class GuiBridge:
         return self.app.call_wait(stop) or "The app is busy."
 
     def list_strats(self):
-        found = []
-        for path in list_strats():
-            try:
-                strat = S.load(path)
-                found.append((strat.title, strat.map, strat.difficulty))
-            except (OSError, S.StratError):
-                found.append((path.stem + " (broken file)", "", ""))
-        return found
+        return self.app.home.strat_rows()
 
     def switch(self, index):
         return self.app.call_wait(lambda: self.app.home.remote_switch(index)) or "The app is busy."
@@ -2082,9 +2091,11 @@ class App(tk.Tk):
 
     def call_wait(self, fn, timeout=10):
         """Run fn on the tkinter thread and wait for its result (None on timeout or error)."""
-        box, done = [None], threading.Event()
+        box, done, cancelled = [None], threading.Event(), threading.Event()
 
         def run():
+            if cancelled.is_set():
+                return  # the phone was already told the app is busy
             try:
                 box[0] = fn()
             except Exception as err:
@@ -2093,20 +2104,30 @@ class App(tk.Tk):
                 done.set()
 
         self.calls.put(run)
-        done.wait(timeout)
+        if not done.wait(timeout):
+            cancelled.set()
         return box[0]
+
+    def runner_event(self, kind, data):
+        """Runner listener that forwards to the current Discord bot, even after a restart."""
+        if self.discord:
+            self.discord.on_event(kind, data)
 
     def restart_discord(self):
         """(Re)start phone control from the current settings."""
+        resume_after = None
         if self.discord:
             self.discord.stop()
+            resume_after = self.discord.after
             self.discord = None
         settings = self.cfg["discord"]
         if settings["enabled"] and settings["token"] and settings["channel_id"] and settings["user_id"]:
             from tds import discordbot
 
             try:
-                self.discord = discordbot.DiscordBot(GuiBridge(self), self.cfg, log=self.log).start()
+                bot = discordbot.DiscordBot(GuiBridge(self), self.cfg, log=self.log)
+                bot.after = resume_after  # None means "start from the newest message"
+                self.discord = bot.start()
             except ValueError as err:
                 self.log(f"Discord: {err}")
 

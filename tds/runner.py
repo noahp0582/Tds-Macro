@@ -243,7 +243,18 @@ class Runner:
             if error:
                 ctx.log(error)
 
+    def apply_pending(self):
+        """Use the !switch strat now. True when there was one."""
+        pending, self.pending = self.pending, None
+        if pending is None:
+            return False
+        self.strats, self.index, self.rotation = [pending], 0, False
+        self.ctx.log(f"Switching to {pending.title}")
+        return True
+
     def step(self, state):
+        if state in ("main_lobby", "lobby"):
+            self.apply_pending()  # a relaunch or Play Again must not vote the old map
         ctx, strat = self.ctx, self.strat
         party = ctx.cfg["party"]
         member = party["enabled"] and party["role"] == "Member"
@@ -297,11 +308,12 @@ class Runner:
         self.emit("result", result=result, seconds=seconds, strat=strat.title, coins=coins, xp=xp)
 
         if self.max_matches and self.matches >= self.max_matches:
+            if self.pending is not None:
+                ctx.log(f"Match limit reached, so {self.pending.title} did not start")
+                self.emit("switch_dropped", strat=self.pending.title)
+                self.pending = None
             return "done"
-        pending, self.pending = self.pending, None
-        if pending is not None:
-            self.strats, self.index, self.rotation = [pending], 0, False
-            ctx.log(f"Switching to {pending.title}")
+        if self.apply_pending():
             return NEXT_STATE[next_action(ctx, same_strat=False)]
         next_index = (self.index + 1) % len(self.strats) if self.rotation else self.index
         action = next_action(ctx, same_strat=next_index == self.index)

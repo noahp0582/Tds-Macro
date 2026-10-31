@@ -189,7 +189,12 @@ def test_morning_summary_once_per_day():
     assert "2 matches, 1 wins, 1 losses, +400 coins, +100 XP, 1 relaunches" in fake.sent[0]["content"]
     clock["now"] = datetime(2026, 11, 1, 8, 5)
     bot.check_summary()
-    assert len(fake.sent) == 2 and "0 matches" in fake.sent[1]["content"]
+    assert len(fake.sent) == 1  # nothing ran since: no ping
+    bot.on_event("result", {"result": "win", "coins": 1, "xp": 1})
+    bot.flush_events()
+    clock["now"] = datetime(2026, 11, 2, 8, 5)
+    bot.check_summary()
+    assert len(fake.sent) == 2 and "1 matches" in fake.sent[1]["content"]
 
 
 def test_no_summary_right_after_starting_late():
@@ -225,3 +230,73 @@ def test_token_removed_from_dev_logs():
 def test_bad_summary_time_rejected():
     with pytest.raises(ValueError):
         discordbot.parse_time("25:00")
+
+
+# ---------------------------------------------------------------- review fixes
+
+def test_unexpected_error_keeps_the_bot_alive(monkeypatch):
+    fake = FakeDiscord()
+    logs = []
+    bot = DiscordBot(Bridge(), cfg(), DiscordApi("tok", fake), log=logs.append, now=lambda: datetime(2026, 10, 31, 7, 0))
+    calls = {"n": 0}
+
+    def flaky():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise KeyError("boom")
+        bot.stop()
+
+    monkeypatch.setattr(bot, "poll_once", flaky)
+    monkeypatch.setattr(discordbot, "NETWORK_RETRY_S", 0)
+    bot.run()
+    assert calls["n"] == 2 and any("unexpected error" in line for line in logs)
+
+
+def test_alert_kept_until_sent_and_counted_once():
+    fake = FakeDiscord()
+    bot = make_bot(fake)
+    for n in (1, 2, 3):
+        bot.on_event("recovery", {"reason": "Disconnected", "in_a_row": n})
+    fake.fail = 500  # the alert send hits the outage
+    with pytest.raises(DiscordError):
+        bot.flush_events()
+    assert fake.sent == [] and len(bot.alerts) == 1
+    bot.flush_events()  # connection back
+    assert len(fake.sent) == 1 and "3 relaunches" in fake.sent[0]["content"]
+    assert bot.counters["relaunches"] == 3
+
+
+def test_needs_you_repeats_every_three_relaunches():
+    fake = FakeDiscord()
+    bot = make_bot(fake)
+    for n in range(1, 8):
+        bot.on_event("recovery", {"reason": "x", "in_a_row": n})
+    bot.flush_events()
+    assert [s["content"].split(":")[1].strip()[:15] for s in fake.sent] == ["3 relaunches in", "6 relaunches in"]
+
+
+def test_stopped_bot_handles_no_more_messages():
+    fake = FakeDiscord()
+    bot = make_bot(fake)
+    connect(bot)
+    fake.post(ME, "!pause")
+    bot.stop()
+    bot.poll_once()
+    assert bot.bridge.calls == []
+
+
+def test_rate_limited_reply_stops_waiting_when_stopped():
+    fake = FakeDiscord()
+    bot = make_bot(fake)
+    bot.stop()
+    fake.fail = 429
+    bot.reply("hello")  # returns at once instead of sleeping, nothing resent
+    assert fake.sent == []
+
+
+def test_switch_dropped_alert():
+    fake = FakeDiscord()
+    bot = make_bot(fake)
+    bot.on_event("switch_dropped", {"strat": "Minigunner"})
+    bot.flush_events()
+    assert "Minigunner did not start" in fake.sent[0]["content"]

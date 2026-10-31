@@ -312,3 +312,23 @@ def test_switch_strat_applies_after_the_match(monkeypatch):
         "Selecting map: Crossroads", "Selecting map: Grass Isle"]
     assert "Play Again" in lines and not any("Restarting" in line for line in lines)
     assert run.strat is other
+
+
+def test_pending_switch_applies_after_a_relaunch(monkeypatch):
+    ctx, lines = fast_ctx(monkeypatch)
+    other = parse(STRAT.replace("Crossroads", "Grass Isle"))
+    run = runner.Runner(ctx, [parse(STRAT)])
+    run.switch_strat(other)
+    run.step("main_lobby")  # what happens right after a relaunch
+    assert run.strat is other and "Selecting map: Grass Isle" in lines
+
+
+def test_pending_switch_at_match_limit_is_reported(monkeypatch):
+    ctx, lines = fast_ctx(monkeypatch)
+    events = []
+    other = parse(STRAT.replace("Crossroads", "Grass Isle"))
+    run = runner.Runner(ctx, [parse(STRAT)], max_matches=1)
+    run.listeners.append(lambda kind, data: (events.append((kind, data)),
+                                             run.switch_strat(other) if kind == "result" else None))
+    run.run()
+    assert ("switch_dropped", {"strat": other.title}) in events

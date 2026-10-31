@@ -48,3 +48,87 @@ def test_parse_route():
     assert gui.route_text([["s", 1900], ["a", 1800]]) == "s 1900, a 1800"
     with pytest.raises(ValueError):
         gui.parse_route("s fast")
+
+
+# ---------------------------------------------------------------- phone control glue
+
+STRAT_TEXT = "[Info]\ntitle={title}\n[Settings]\nmap={map}\ndifficulty=Easy\n[Steps]\nSleep(1)\n"
+
+
+@pytest.fixture
+def app(folders, monkeypatch, tmp_path):
+    import tkinter
+
+    monkeypatch.setattr(config, "SETTINGS_PATH", tmp_path / "settings.json")
+    monkeypatch.setattr(config.load, "__defaults__", (tmp_path / "settings.json",))
+    monkeypatch.setattr(config.save, "__defaults__", (tmp_path / "settings.json",))
+    monkeypatch.setattr(gui.launcher, "tesseract_ok", lambda: True)
+    (config.STRATS / "a.strat").write_text(STRAT_TEXT.format(title="Coin farm", map="Dead Ahead"))
+    (config.STRATS / "community" / "b.strat").write_text(STRAT_TEXT.format(title="Mini rush", map="Crossroads"))
+    try:
+        window = gui.App()
+    except tkinter.TclError:
+        pytest.skip("no display")
+    window.withdraw()
+    yield window
+    window.destroy()
+
+
+def from_phone(app, fn):
+    """Run fn on a worker thread (like the Discord bot) while the GUI loop keeps running."""
+    import threading
+    import time
+
+    box = {}
+    worker = threading.Thread(target=lambda: box.setdefault("value", fn()))
+    worker.start()
+    deadline = time.time() + 15
+    while worker.is_alive() and time.time() < deadline:
+        app.update()
+        time.sleep(0.01)
+    return box.get("value")
+
+
+def test_phone_list_matches_home_dropdown(app):
+    bridge = gui.GuiBridge(app)
+    rows = from_phone(app, bridge.list_strats)
+    assert [title for title, _, _ in rows] == list(app.home.picker.cget("values"))
+    assert rows[1] == ("Mini rush  (community)", "Crossroads", "Easy")
+
+
+def test_phone_status_pause_and_stop_when_idle(app):
+    bridge = gui.GuiBridge(app)
+    assert from_phone(app, bridge.status)["running"] is False
+    assert from_phone(app, bridge.pause) == "Not running."
+    assert from_phone(app, bridge.stop) == "Not running."
+
+
+def test_phone_switch_selects_on_home(app):
+    bridge = gui.GuiBridge(app)
+    reply = from_phone(app, lambda: bridge.switch(1))
+    assert reply == "Selected Mini rush. Send !start to begin."
+    assert app.home.strat.get() == "Mini rush  (community)"
+    assert "gone" in from_phone(app, lambda: bridge.switch(9))
+
+
+def test_phone_switch_while_running_waits_for_match(app, monkeypatch):
+    switched = []
+    app.home.runner = type("R", (), {"switch_strat": lambda self, s: switched.append(s.title)})()
+    monkeypatch.setattr(app.home, "running", lambda: True)
+    reply = from_phone(app, lambda: gui.GuiBridge(app).switch(0))
+    assert reply == "Switching to Coin farm after this match." and switched == ["Coin farm"]
+
+
+def test_phone_start_without_dialogs(app, monkeypatch):
+    shown = []
+    monkeypatch.setattr(gui.messagebox, "showinfo", lambda *a, **k: shown.append(a))
+    app.home.strat.set("")
+    assert "Pick a strat" in app.home.start(interactive=False) and shown == []
+
+
+def test_timed_out_phone_command_never_runs_later(app):
+    ran = []
+    result = app.call_wait(lambda: ran.append(1) or "done", timeout=0.05)  # GUI loop not pumped: times out
+    assert result is None
+    app.drain()
+    assert ran == []
