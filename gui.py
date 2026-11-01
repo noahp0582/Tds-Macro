@@ -81,54 +81,79 @@ def ensure_terms(app, ask=terms_dialog):
 # ---------------------------------------------------------------- screen picking
 
 def drag_box(root, done):
-    """Hide the app, let the user drag a box on screen, call done((x, y, w, h)) in screen pixels."""
+    """Hide the app, freeze the screen like the Snipping Tool and let the user drag a box on that frozen
+    picture. Calls done(box, shot): box = (x, y, w, h) in screen pixels, shot = the full screenshot.
+    The app always comes back, even if something fails."""
+    import pyautogui
+    from PIL import ImageEnhance, ImageTk
+
     root.withdraw()
-    overlay = tk.Toplevel(root)
-    overlay.attributes("-fullscreen", True)
-    overlay.attributes("-alpha", 0.3)
-    overlay.attributes("-topmost", True)
-    canvas = tk.Canvas(overlay, cursor="cross", bg="black", highlightthickness=0)
-    canvas.pack(fill="both", expand=True)
-    state = {}
 
-    def press(event):
-        state["start"] = (event.x_root, event.y_root)
-        state["rect"] = canvas.create_rectangle(event.x, event.y, event.x, event.y, outline="red", width=2)
-
-    def drag(event):
-        if "rect" in state:
-            x0, y0 = state["start"]
-            canvas.coords(state["rect"], x0 - overlay.winfo_rootx(), y0 - overlay.winfo_rooty(), event.x, event.y)
-
-    def release(event):
-        x0, y0 = state.get("start", (event.x_root, event.y_root))
-        box = (min(x0, event.x_root), min(y0, event.y_root), abs(event.x_root - x0), abs(event.y_root - y0))
-        overlay.destroy()
-
-        def finish():
-            root.deiconify()
-            if box[2] > 3 and box[3] > 3:
-                done(box)
-
-        root.after(250, finish)  # let the overlay disappear before the screenshot
-
-    def cancel(_):
-        overlay.destroy()
+    def restore():
         root.deiconify()
+        root.lift()
 
-    canvas.bind("<ButtonPress-1>", press)
-    canvas.bind("<B1-Motion>", drag)
-    canvas.bind("<ButtonRelease-1>", release)
-    overlay.bind("<Escape>", cancel)
+    def start():
+        try:
+            shot = pyautogui.screenshot()
+        except Exception as err:
+            restore()
+            messagebox.showerror("Screenshot", f"Could not take a screenshot: {err}")
+            return
+        overlay = tk.Toplevel(root)
+        overlay.overrideredirect(True)  # a plain borderless window: no see-through layer, which can freeze
+        overlay.geometry(f"{shot.width}x{shot.height}+0+0")
+        overlay.attributes("-topmost", True)
+        canvas = tk.Canvas(overlay, cursor="cross", highlightthickness=0, width=shot.width, height=shot.height)
+        canvas.pack(fill="both", expand=True)
+        picture = ImageTk.PhotoImage(ImageEnhance.Brightness(shot).enhance(0.6), master=overlay)
+        canvas.create_image(0, 0, image=picture, anchor="nw")
+        canvas.picture = picture  # Tk drops images nobody holds
+        canvas.create_text(shot.width // 2, 30, text="Drag a box around it.  Esc or right-click cancels.",
+                           fill="white", font=(FONT, 14, "bold"))
+        state = {}
+
+        def close(box=None):
+            if state.get("closed"):
+                return
+            state["closed"] = True
+            overlay.destroy()
+            restore()
+            if box and box[2] > 3 and box[3] > 3:
+                try:
+                    done(box, shot)
+                except Exception as err:
+                    messagebox.showerror("Screenshot", str(err))
+
+        def press(event):
+            state["start"] = (event.x, event.y)
+            state["rect"] = canvas.create_rectangle(event.x, event.y, event.x, event.y, outline="red", width=2)
+
+        def drag(event):
+            if "rect" in state:
+                canvas.coords(state["rect"], *state["start"], event.x, event.y)
+
+        def release(event):
+            x0, y0 = state.get("start", (event.x, event.y))
+            close((min(x0, event.x), min(y0, event.y), abs(event.x - x0), abs(event.y - y0)))
+
+        canvas.bind("<ButtonPress-1>", press)
+        canvas.bind("<B1-Motion>", drag)
+        canvas.bind("<ButtonRelease-1>", release)
+        canvas.bind("<ButtonPress-3>", lambda _: close())
+        overlay.bind("<Escape>", lambda _: close())
+        overlay.after(120000, close)  # never leave the app hidden
+        overlay.focus_force()
+
+    root.after(300, start)  # let the app window disappear before the screenshot
 
 
 def capture_template(root, name, done):
-    def save(box):
-        import pyautogui
-
+    def save(box, shot):
+        x, y, w, h = box
         path = config.TEMPLATES / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        pyautogui.screenshot(region=box).save(path)
+        shot.crop((x, y, x + w, y + h)).save(path)  # cut from the frozen picture: no second screenshot
         vision.clear_template_cache()
         done(path)
 
@@ -824,7 +849,7 @@ class SetupPage(ttk.Frame):
         ttk.Button(row, text="Test walk", command=test).pack(side="left", padx=8)
 
     def pick_region(self, name):
-        def done(box):
+        def done(box, _shot):
             try:
                 self.app.cfg["regions"][name] = box_to_fraction(box)
             except Exception as err:
@@ -1260,7 +1285,7 @@ class SettingsTab(ttk.Frame):
         threading.Thread(target=run, daemon=True).start()
 
     def pick_region(self, name):
-        def done(box):
+        def done(box, _shot):
             try:
                 self.vars[("regions", name)].set(json.dumps(box_to_fraction(box)))
             except Exception as err:

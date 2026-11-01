@@ -27,7 +27,8 @@ def tesseract_ok():
 
 
 SELF_TEST_MODULES = ["cv2", "numpy", "pyautogui", "pydirectinput", "pytesseract", "requests",
-                     "pynput.keyboard", "pynput.mouse", "PIL.ImageDraw", "matplotlib.backends.backend_tkagg"]
+                     "pynput.keyboard", "pynput.mouse", "PIL.ImageDraw", "PIL.ImageTk", "PIL.ImageEnhance",
+                     "matplotlib.backends.backend_tkagg"]
 
 
 def self_test_log(line):
