@@ -20,7 +20,8 @@ def match_result(ctx):
 
 
 def align_camera(ctx, strat=None, zoom=True):
-    """Look straight down, zoom out, then the strat's optional start move."""
+    """Look straight down and zoom all the way out (easier tower placement, the same view every time),
+    then the strat's optional start move."""
     ctx.log("Aligning camera")
     left, top, width, height = ctx.client()
     if ctx.dry_run:
@@ -31,7 +32,7 @@ def align_camera(ctx, strat=None, zoom=True):
         inputs.right_drag(left + width // 2, top + height // 2, height)
     if zoom:
         ctx.sleep(200)
-        ctx.hold(ctx.key("zoom_out"), 750)
+        ctx.hold(ctx.key("zoom_out"), ctx.cfg["options"]["zoom_out_ms"])
     if strat and strat.flag("moveEnabled", "0"):
         direction = strat.settings.get("moveDirection", "W").lower()
         ctx.sleep(200)

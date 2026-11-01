@@ -92,6 +92,7 @@ DEFAULTS = {
         "rotation": False,
         "auto_equip": False,
         "collect_rewards": False,
+        "zoom_out_ms": 3000,  # hold the zoom-out key this long; long enough to reach max zoom out
         "upgrade_delay_ms": 200,
         "action_delay_ms": 250,
         "confidence": 0.7,

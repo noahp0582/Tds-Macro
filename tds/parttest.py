@@ -56,7 +56,7 @@ def check_map(ctx, strat):
 
 def camera(ctx, strat):
     align_camera(ctx, strat)
-    return "Camera turned down and zoomed out: check it in Roblox"
+    return "Camera turned straight down and zoomed all the way out: check it in Roblox"
 
 
 def money(ctx, strat):
@@ -95,7 +95,7 @@ PARTS = [
     ("pick_map", "Search and pick the map", "At the map model, E prompt showing", pick_map, True),
     ("vote", "Walk to the vote board and vote", "At the map model, map picked", vote, False),
     ("check_map", "Read the map name", "In a match", check_map, True),
-    ("camera", "Align the camera", "In a match", camera, False),
+    ("camera", "Align the camera (straight down, max zoom out)", "Lobby or match", camera, False),
     ("money", "Read your money", "In a match", money, False),
     ("result", "Victory or Defeat screen", "End screen of a match", result, False),
     ("end_buttons", "Restart and Play Again buttons", "End screen of a match", end_buttons, False),

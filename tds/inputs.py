@@ -46,14 +46,20 @@ def scroll(amount):
     pyautogui.scroll(amount)
 
 
+DRAG_STEPS = 10
+
+
 def right_drag(x, y, dy):
-    """Hold right mouse and drag down: tilts the Roblox camera to look straight down."""
+    """Hold right mouse and drag down: tilts the Roblox camera to look straight down. The camera stops
+    at straight down, so dragging further than needed is safe."""
     di = _di()
     di.moveTo(int(x), int(y))
     di.mouseDown(button="right")
     try:
         time.sleep(0.05)
-        di.moveRel(0, int(dy), relative=True)
+        for _ in range(DRAG_STEPS):  # small moves: Roblox can drop part of one big jump
+            di.moveRel(0, int(dy / DRAG_STEPS), relative=True)
+            time.sleep(0.02)
         time.sleep(0.05)
     finally:
         di.mouseUp(button="right")
