@@ -18,7 +18,7 @@ from tkinter.scrolledtext import ScrolledText
 from pathlib import Path
 
 import launcher
-from tds import community, config, devlog, moderation, recovery, runner, scanner, strat as S, tuner, vision
+from tds import community, config, devlog, moderation, parttest, recovery, runner, scanner, strat as S, tuner, vision
 from tds.context import Context
 from tds.recorder import Recorder
 
@@ -293,7 +293,7 @@ def route_text(route):
 
 
 def parse_route(text):
-    """'s 1900, a 1800' -> [['s', 1900], ['a', 1800]]."""
+    """'w 1900, d 1500' -> [['w', 1900], ['d', 1500]]."""
     route = []
     for part in text.split(","):
         bits = part.split()
@@ -674,6 +674,8 @@ class SetupPage(ttk.Frame):
         super().__init__(parent)
         self.app = app
         self.show_optional = False
+        self.part_results = {}  # part key -> (ok, message), kept across refreshes
+        self.testing = False
         self.body = scrollable(self)
         self.refresh()
 
@@ -722,7 +724,7 @@ class SetupPage(ttk.Frame):
                     self.capture_row(box, name, what)
 
         box = self.step(3, "Teach the walk to the map board", not status["routes"],
-                        "Times are in milliseconds per key, like 's 1900, a 1800'. Press Test walk in the lobby "
+                        "Times are in milliseconds per key, like 'w 1900, d 1500'. Press Test walk in the lobby "
                         "and adjust until your character stops at the E prompt.")
         for name, what in ROUTES.items():
             self.route_row(box, name, what)
@@ -736,7 +738,61 @@ class SetupPage(ttk.Frame):
             ttk.Label(row, text="✓" if done else "○", foreground=GREEN if done else GRAY, width=2).pack(side="left")
             ttk.Label(row, text=what).pack(side="left")
             ttk.Button(row, text="Pick", command=lambda n=name: self.pick_region(n)).pack(side="right")
+
+        box = self.step(5, "Test each part", self.part_results and all(ok for ok, _ in self.part_results.values()),
+                        "Check one piece at a time. Stand where it says, press Test, then click into Roblox: "
+                        "it starts 3 seconds later. F8 stops it. Parts that need a map or mode use the strat "
+                        "picked on Home. With Developer mode on, each test is logged with pictures.")
+        for key, what, where, _, _ in parttest.PARTS:
+            row = ttk.Frame(box)
+            row.pack(fill="x", pady=2)
+            ok, message = self.part_results.get(key, (None, ""))
+            mark, color = {True: ("✓", GREEN), False: ("✗", RED)}.get(ok, ("○", GRAY))
+            ttk.Label(row, text=mark, foreground=color, width=2).pack(side="left")
+            ttk.Label(row, text=what).pack(side="left")
+            ttk.Label(row, text=where, style="Muted.TLabel").pack(side="left", padx=8)
+            ttk.Button(row, text="Test", command=lambda k=key: self.test_part(k)).pack(side="right")
+            if message:
+                ttk.Label(box, text=message, foreground=color, wraplength=640).pack(anchor="w", padx=(28, 0))
         restyle(self, PALETTE[app.cfg["ui"]["theme"]])
+
+    def test_part(self, key):
+        if self.testing:
+            messagebox.showinfo("Test", "A test is already running.")
+            return
+        if key == "relaunch" and not messagebox.askyesno("Test", "This closes Roblox and opens TDS again. Go on?"):
+            return
+        app = self.app
+        strat = app.home.current_strat()
+        ctx = Context(app.cfg, log=app.log, dev=devlog.DevLog(app.cfg))
+        self.testing = True
+        what = next(p[1] for p in parttest.PARTS if p[0] == key)
+        app.log(f"Testing: {what} (starts in 3 seconds, F8 stops)")
+
+        def run():
+            hotkeys = None
+            try:
+                hotkeys = runner.start_hotkeys(ctx)
+            except Exception as err:  # no keyboard hook: the test still runs, only F8 is missing
+                app.log(f"Stop key unavailable: {err}")
+            try:
+                # Roblox must be open first (except for the relaunch test, which opens it)
+                ok, message = (True, "") if key in ("window", "relaunch") else parttest.run_part(ctx, "window", strat)
+                if ok:
+                    ok, message = parttest.run_part(ctx, key, strat, delay_ms=3000)
+            finally:
+                if hotkeys:
+                    hotkeys.stop()
+                ctx.dev.close()
+            app.log(f"Test {what}: {'passed' if ok else 'failed'}: {message}")
+            app.call(lambda: self.part_done(key, ok, message))
+
+        threading.Thread(target=run, daemon=True, name=f"test-{key}").start()
+
+    def part_done(self, key, ok, message):
+        self.testing = False
+        self.part_results[key] = (ok, message)
+        self.refresh()
 
     def capture_row(self, box, name, what):
         row = ttk.Frame(box)
@@ -1918,12 +1974,18 @@ class ModerationTab(ttk.Frame):
 
 # ---------------------------------------------------------------- Stats tab
 
+def preload_charts():
+    try:
+        import matplotlib.backends.backend_agg  # noqa: F401  (the slow part: fonts and the renderer)
+        import matplotlib.figure  # noqa: F401
+    except Exception:
+        pass  # the Stats page reports the real error when it loads
+
+
 class StatsTab(ttk.Frame):
     def __init__(self, parent):
         super().__init__(parent, padding=8)
-        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-        from matplotlib.figure import Figure
-
+        self.canvas = None
         top = ttk.Frame(self)
         top.pack(fill="x")
         ttk.Label(top, text="Strat").pack(side="left")
@@ -1934,11 +1996,20 @@ class StatsTab(ttk.Frame):
         ttk.Button(top, text="Refresh", command=self.refresh).pack(side="left")
         self.totals = ttk.Label(top)
         self.totals.pack(side="right")
+        self.loading = ttk.Label(self, text="Loading charts...", style="Muted.TLabel")
+        self.loading.pack(pady=20)
+        self.refresh()
+        self.after(50, self.build_charts)  # the page shows first; loading the chart library takes a few seconds
+
+    def build_charts(self):
+        from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+        from matplotlib.figure import Figure
 
         self.figure = Figure(figsize=(8, 6.5), tight_layout=True)
         self.win_axis = self.figure.add_subplot(3, 1, 1)
         self.time_axis = self.figure.add_subplot(3, 1, 2)
         self.coin_axis = self.figure.add_subplot(3, 1, 3)
+        self.loading.destroy()
         self.canvas = FigureCanvasTkAgg(self.figure, master=self)
         self.canvas.get_tk_widget().pack(fill="both", expand=True, pady=8)
         self.refresh()
@@ -1954,6 +2025,8 @@ class StatsTab(ttk.Frame):
                                     f"Win rate {summary['win_rate']:.0%}  Avg {minutes}m {seconds}s  "
                                     f"Coins {summary['coins']:,} ({summary['coins_per_hour']:,.0f}/h)  "
                                     f"XP {summary['xp']:,} ({summary['xp_per_hour']:,.0f}/h)"))
+        if self.canvas is None:
+            return
         names = sorted({r["strat"] for r in rows})
         self.win_axis.clear()
         self.win_axis.bar(names, [runner.summarize([r for r in rows if r["strat"] == n])["win_rate"] * 100 for n in names])
@@ -1985,10 +2058,14 @@ class App(tk.Tk):
                 ("All settings", "All settings")]
 
     def __init__(self):
+        from tds import window
+
+        window.dpi_aware()  # before the Tk window, so drags, screenshots and clicks share one pixel size
         super().__init__()
         self.title("TDS Macro")
-        self.geometry("1000x720")
-        self.minsize(840, 600)
+        scale = max(1.0, self.winfo_fpixels("1i") / 96)  # keep the window the same size on a scaled display
+        self.geometry(f"{round(1000 * scale)}x{round(720 * scale)}")
+        self.minsize(round(840 * scale), round(600 * scale))
         self.cfg = config.load()
         config.STRATS.mkdir(exist_ok=True)
         config.TEMPLATES.mkdir(exist_ok=True)
@@ -2011,6 +2088,8 @@ class App(tk.Tk):
         self.show("Home")
         self.restart_discord()
         self.after(100, self.drain)
+        if self.cfg["ui"]["advanced"]:  # warm up the chart library so the Stats page opens fast
+            threading.Thread(target=preload_charts, daemon=True, name="preload-charts").start()
         if config.LOAD_WARNING:
             self.after(200, lambda: messagebox.showwarning("Settings reset", config.LOAD_WARNING))
 

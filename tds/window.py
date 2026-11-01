@@ -42,6 +42,23 @@ def client_rect():
     return (origin.x, origin.y, rect.right, rect.bottom)
 
 
+def dpi_aware():
+    """Use real screen pixels everywhere. Without this, on a scaled display (125%, 150%) Tk works in
+    scaled pixels while screenshots use real ones, so a dragged box captures only part of the area.
+    Must run before the first Tk window."""
+    if not IS_WINDOWS:
+        return
+    import ctypes
+
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)  # per monitor (Windows 8.1+)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
 def keep_awake(on):
     """While a run is going, stop Windows sleeping or turning the screen off (screenshots of an off
     screen are black). keep_awake(False) gives normal sleep back."""

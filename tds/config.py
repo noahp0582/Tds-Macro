@@ -21,7 +21,7 @@ DETECTABLES = [
     ("play.png", "Main lobby Play button", ["play"]),
     ("ready.png", "Ready button in the in-game lobby", ["ready"]),
     ("e_prompt.png", "The E interaction prompt", []),
-    ("map_search.png", "Search box in the map menu", ["search"]),
+    ("map_search.png", "Search box in the map menu", ["search for maps", "search"]),
     ("veto.png", "Veto button (map already in rotation)", ["veto"]),
     ("victory.png", "Victory screen text", ["victory", "triumph", "you won"]),
     ("defeat.png", "Defeat screen text", ["defeat", "you lost", "game over"]),
@@ -100,8 +100,8 @@ DEFAULTS = {
     },
     # Walk routes: list of [key, milliseconds]. Tune these in Settings if the lobby changes.
     "routes": {
-        "map_model": [["s", 1900], ["a", 1800]],
-        "vote_board": [["d", 1800], ["s", 1680], ["d", 1500]],
+        "map_model": [["w", 1900], ["d", 1500]],
+        "vote_board": [["a", 1800], ["w", 2000], ["a", 750]],
         "hardcore_forward": [["w", 3550]],
         "hardcore_approach": [["w", 400]],
         "hardcore_slot_1": [["a", 1400]],

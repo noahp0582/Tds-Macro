@@ -31,7 +31,8 @@ Open **Setup** in the side menu. Each step ticks off when it is done.
 2. **Walk routes.** Stand at the lobby spawn after a reset and press Test walk next to `map_model`. Your character should end at the map model with the E prompt showing. Change the milliseconds until it does. Do the same for `vote_board`, and for the hardcore routes if you play Hardcore.
 3. **Screen areas.** Press Pick next to each area and drag over it: money, rewards, map name, target text, the four hardcore boards.
 4. **Keys.** Settings page, Keys: match them to your TDS keybinds.
-5. On **Home**, pick a strat, open More options, tick **Test run**, press Start and read the log. Untick it when it looks right.
+5. **Test each part.** Stand where each row says and press Test: window, Play and mode, Ready, walk to the map model, pick the map, vote, map name, camera, money, Victory/Defeat, Restart/Play Again, relaunch. Each shows passed or the reason it failed. F8 stops a test.
+6. On **Home**, pick a strat, open More options, tick **Test run**, press Start and read the log. Untick it when it looks right.
 
 Optional screenshots, `maps/<Map>.png`, `modes/<Mode>.png` and `dj/<track>.png` are under **All settings** (Show advanced pages in Settings).
 

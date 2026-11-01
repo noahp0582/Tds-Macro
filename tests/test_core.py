@@ -396,3 +396,20 @@ def test_detectables_feed_setup_and_words():
     assert targets["rewards.png"] == ["rewards"] and targets["inventory.png"] == ["inventory"]
     assert "e_prompt.png" not in targets and "tower_menu.png" not in targets  # screenshot only
     assert config.DEFAULTS["record_keys"]["place"] == "<ctrl>+f"
+
+
+def test_first_map_card_skips_the_filter_tabs():
+    """Layout from a real TDS map menu screenshot (826x1198 crop)."""
+    from tds import lobby, vision
+
+    search = vision.Match(162, 40, 1.0, 214, 24)  # "Search for Maps"
+    tabs = [("All", (20, 80, 28, 20)), ("Maps", (52, 80, 46, 20)), ("Easy", (133, 80, 44, 20)),
+            ("Normal", (212, 80, 70, 20)), ("Hard", (318, 80, 46, 20)), ("Insane", (400, 80, 64, 20))]
+    badges = [("Very", (64, 141, 40, 20)), ("Easy", (108, 141, 44, 20)), ("Easy", (270, 141, 44, 20)),
+              ("Easy", (110, 300, 44, 20)), ("Normal", (720, 618, 70, 20))]
+    x, y = lobby.first_card_spot(tabs + badges, search)
+    assert 17 <= x <= 166 and 132 <= y <= 280  # inside the first card, not on the Easy tab
+    # Without the All Maps tab read, the search box height still keeps the tab row out
+    x, y = lobby.first_card_spot(tabs[2:] + badges, search)
+    assert 132 <= y <= 280
+    assert lobby.first_card_spot(tabs, search) is None  # no results: no card

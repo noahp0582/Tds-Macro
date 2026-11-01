@@ -163,7 +163,7 @@ def test_timeouts_only_grow_and_cap():
 
 def test_routes_need_two_agreeing_corrections():
     cfg = config.load("/nonexistent")
-    route = cfg["routes"]["map_model"]
+    route = cfg["routes"]["map_model"] = [["s", 1900], ["a", 1800]]  # fixed here so new defaults don't matter
 
     def corr(x, y):
         return {"kind": "route_correction", "route": "map_model", "keys": route, "x": x, "y": y, "success": True}

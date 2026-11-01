@@ -8,10 +8,11 @@ What each screenshot name means, and its words: config.DETECTABLES. Mode buttons
 modes/<Mode>.png or the mode's name; map cards by maps/<Map>.png (optional) or the first result.
 """
 
-from . import vision
+from . import textread, vision
 from .context import NeedRecovery
 
 HARD_MODES = ("hardcore", "voidcore")
+DIFFICULTY_WORDS = {"easy", "normal", "hard", "insane", "nightmare"}  # badges on map cards ("Very Easy" has "Easy")
 
 
 # Correction search when the E prompt is missing after a route: offsets in ms from where the
@@ -133,8 +134,36 @@ def apply_modifiers(ctx, strat):
         ctx.click_match(done)
 
 
+def first_card_spot(words, search):
+    """Click point on the first map card in the search results, or None. Cards have no map name, but
+    each has a difficulty badge (Easy, Normal...) at its top right. The filter tabs under the search box
+    use the same words, so only badges clearly below the tab row count."""
+    h = max(search.h, 1)
+    left = search.x - search.w / 2
+    tabs = textread.find_phrase(words, ["all maps"])
+    below = tabs[1] + tabs[3] * 1.5 if tabs else search.y + h / 2 + 3 * h
+    badges = []
+    for text, (x, y, w, bh) in words:
+        cx, cy = x + w / 2, y + bh / 2
+        if textread._norm(text) in DIFFICULTY_WORDS and cy > below and left - search.w <= cx <= left + 4 * search.w:
+            badges.append((cx, cy, max(bh, 1)))
+    if not badges:
+        return None
+    top = min(cy for _, cy, _ in badges)
+    cx, cy, bh = min(b for b in badges if b[1] - top < b[2])  # leftmost badge in the top row
+    return int(cx), int(cy + 3 * bh)  # a little below the badge is inside the card
+
+
 def choose_map_normal(ctx, strat):
     """Walk to the map model, open it, search the map, confirm, then vote at the board."""
+    go_to_map_model(ctx)
+    pick_map(ctx, strat)
+    apply_modifiers(ctx, strat)
+    vote_at_board(ctx)
+
+
+def go_to_map_model(ctx):
+    """From the lobby spawn: reset, align the camera and walk until the E prompt shows."""
     from .match import align_camera
 
     reset_character(ctx)
@@ -143,9 +172,12 @@ def choose_map_normal(ctx, strat):
     ctx.walk("map_model")
     if not find_e_prompt(ctx, "map_model"):
         raise NeedRecovery("E prompt not found at the map model; check the map_model route")
+
+
+def pick_map(ctx, strat):
+    """Standing at the map model: open it, search the map, click its card and check it changed."""
     hold_e(ctx)
     ctx.sleep(800)
-
     for attempt in range(5):
         search = ctx.wait_for("map_search.png", 5)
         if not search:
@@ -154,9 +186,13 @@ def choose_map_normal(ctx, strat):
         ctx.write(strat.map)
         ctx.sleep(600)
         card = ctx.find(f"maps/{strat.map}.png")
+        spot = None if card or ctx.dry_run else first_card_spot(textread.words_in(ctx.client()), search)
         if card:
             ctx.click_match(card)
+        elif spot:
+            ctx.click(*spot)
         else:
+            ctx.log("No map card found by its difficulty badge, clicking below the search box")
             ctx.click(search.x - round(ctx.client()[2] * 0.047), search.y + round(ctx.client()[3] * 0.074))
         ctx.sleep(400)
 
@@ -177,7 +213,9 @@ def choose_map_normal(ctx, strat):
     else:
         raise NeedRecovery("Map selection did not settle after 5 tries")
 
-    apply_modifiers(ctx, strat)
+
+def vote_at_board(ctx):
+    """From the map model: walk to the vote board and vote."""
     ctx.walk("vote_board")
     if not find_e_prompt(ctx, "vote_board"):
         raise NeedRecovery("E prompt not found at the vote board; check the vote_board route")
